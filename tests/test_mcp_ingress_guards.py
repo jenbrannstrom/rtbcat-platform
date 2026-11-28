@@ -30,8 +30,14 @@ def test_mcp_ingress_uses_expected_tls_and_loopback_upstream() -> None:
 
     for required in (
         'HOSTNAME="mcp.rtb.cat"',
-        "/etc/letsencrypt/live/${HOSTNAME}",
+        "/etc/letsencrypt/live/rtbcat-production",
         "ssl_protocols TLSv1.2 TLSv1.3;",
+        "limit_req_zone $binary_remote_addr zone=rtbcat_mcp_ip:10m rate=10r/s;",
+        "limit_conn_zone $binary_remote_addr zone=rtbcat_mcp_conn:10m;",
+        "limit_req_status 429;",
+        "limit_conn_status 429;",
+        "client_max_body_size 1m;",
+        "location ^~ /.well-known/acme-challenge/",
         "proxy_pass http://127.0.0.1:8010;",
         "proxy_read_timeout 600s;",
         "proxy_buffering off;",

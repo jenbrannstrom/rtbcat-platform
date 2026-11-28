@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Probe the live TLS vhost and alert the existing Matrix operations room on
+# failure and recovery. A latch prevents repeat alerts every five minutes.
+set -euo pipefail
+
+state_dir=/var/lib/rtbcat-mcp-health
+latch="$state_dir/unhealthy"
+install -d -o root -g root -m 0700 "$state_dir"
+
+healthy=false
+if body="$(curl -fsS --connect-timeout 5 --max-time 15 \
+  --resolve mcp.rtb.cat:443:127.0.0.1 \
+  https://mcp.rtb.cat/health 2>/dev/null)" &&
+  jq -e '.enabled == true' <<<"$body" >/dev/null 2>&1; then
+  healthy=true
+fi
+
+if [[ "$healthy" == true && ! -e "$latch" ]]; then
+  echo 'RTBcat MCP HTTPS health: healthy'
+  exit 0
+fi
+if [[ "$healthy" == false && -e "$latch" ]]; then
+  echo 'RTBcat MCP HTTPS health: still unhealthy'
+  exit 1
+fi
+
+if [[ ! -r /etc/catscan-alerts.env ]]; then
+  echo 'Matrix alert credentials are unavailable; leaving health state unlatched' >&2
+  exit 1
+fi
+# Existing root-owned operations alert credentials; never print them.
+source /etc/catscan-alerts.env
+if [[ "$healthy" == true ]]; then
+  message='RTBcat MCP HTTPS health has recovered on the app host.'
+else
+  message='RTBcat MCP HTTPS health is failing on the app host. Check nginx, rtbcat-mcp, and journalctl -u rtbcat-mcp-health-check.'
+fi
+room_encoded="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1],safe=""))' "$MATRIX_ROOM_ID")"
+payload="$(jq -n --arg body "$message" '{msgtype:"m.text",body:$body}')"
+curl -fsS --connect-timeout 5 --max-time 15 -X PUT \
+  -H "Authorization: Bearer $MATRIX_ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data "$payload" \
+  "$MATRIX_BASE_URL/_matrix/client/v3/rooms/$room_encoded/send/m.room.message/mcp-health-$(date -u +%s)" \
+  >/dev/null
+
+if [[ "$healthy" == true ]]; then
+  rm -f -- "$latch"
+else
+  touch "$latch"
+  exit 1
+fi

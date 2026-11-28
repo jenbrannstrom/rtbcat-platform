@@ -1,6 +1,6 @@
 # RTBcat MCP — Handover & Customer-Setup Roadmap
 
-> Status date: 2026-08-17. Part 1 records what is live and how to operate
+> Status date: 2026-11-06. Part 1 records what is live and how to operate
 > it. Part 2 is the roadmap for making customer setup self-serve — a plan,
 > not a build order that has started.
 >
@@ -25,8 +25,10 @@
   exactly that buyer; cross-buyer requests 403/404 exactly as the Agent
   API does. Spend figures are withheld outside the canonical allocation
   lane; clicks are never served; every data source is precompute-only.
-- **Rate limit**: in-app token bucket, 60 calls/min per token (429 with
-  `retry_after_seconds`). There is currently **no edge rate limit**.
+- **Rate limits**: in-app token bucket, 60 calls/min per token (429 with
+  `retry_after_seconds`). Nginx also limits each source IP to 10 requests/sec
+  with a 120-request burst and 64 concurrent connections; excess requests
+  return 429. MCP request bodies are capped at 1 MiB.
 - Verified end-to-end from the open internet with a scoped pilot token on
   rollout day: correct single-buyer scoping, failure matrix, and live
   revocation.
@@ -43,17 +45,19 @@
 
 ### Dates and duties
 
-- **TLS certificate expires 2026-11-14.** Issuance is manual DNS-01; there
-  is **no auto-renewal**. Re-issue in early November (procedure and ACME
-  state location are in the internal handover).
+- **TLS certificate expires 2027-01-22.** The live Nginx vhost uses the
+  `rtbcat-production` certificate for `scan.rtb.cat` and `mcp.rtb.cat`.
+  Certbot is configured for webroot renewal and `certbot.timer` is enabled.
 - Token expiries are set at mint time (pilot: 30 days). Rotation is
   manual today.
+- A five-minute app-host HTTPS health timer alerts the existing operations
+  Matrix room once on failure and once on recovery.
 
-### Known follow-ups (engineering, not started)
+### Known engineering follow-ups
 
 1. `"${MCP_IMAGE:-}"` unbound-variable fix in the three activate/rehearse
    release scripts (latent, off the deploy path).
-2. Retry/settle delay in the ingress script's post-reload self-test.
+2. Ingress post-reload self-test retry/settle delay: completed 2026-11-06.
 3. Phase 5 hardening from `docs/MCP_READONLY_SERVER_PLAN.md`: contract
    tests, metrics/counters, stale-precompute surfacing.
 4. OAuth decision gate (see M3 below).
@@ -133,11 +137,10 @@ manual rotation). Modern MCP clients support OAuth natively.
 
 What "customers depend on it" requires beyond "it works".
 
-- **Edge protections**: rate limiting / connection caps at nginx (today
-  only the in-app 60/min exists), plus request-size and timeout tuning
-  reviewed for streaming.
-- **Automated TLS renewal** (DNS-01 hook or managed path) — removes the
-  quarterly manual re-issue and its outage risk.
+- **Edge protections**: Nginx rate, connection and request-size limits are
+  live. Review the thresholds against real customer streaming traffic.
+- **Automated TLS renewal**: Certbot webroot renewal and the certificate
+  expiry timer are live; the 2026-11-06 staging renewal passed.
 - **Per-customer observability**: tool-usage and error counters per
   token/buyer (Prometheus text format is enough), surfaced two ways —
   operator dashboards, and a simple usage view for the customer in M2's

@@ -1,0 +1,15 @@
+[Unit]
+Description=Check RTBcat MCP HTTPS and alert on state changes
+After=nginx.service docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/rtbcat-mcp-health-check
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+StateDirectory=rtbcat-mcp-health
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/rtbcat-mcp-health
+TimeoutStartSec=35s
