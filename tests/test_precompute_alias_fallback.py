@@ -113,6 +113,8 @@ class StubConfigBreakdownRepo:
         days: int,
         _buyer_account_id: str | None = None,
         _limit: int = 50,
+        sort_by: str = "reached",
+        sort_dir: str = "desc",
     ) -> list[dict]:
         self.size_days_requested.append(days)
         if days >= 30 and self.rows_for_30d:

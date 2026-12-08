@@ -149,6 +149,8 @@ async def get_config_breakdown(
     by: str = Query("size", pattern="^(size|geo|publisher|creative)$"),
     days: int = Query(7, ge=1, le=30),
     buyer_id: Optional[str] = Query(None, description="Filter by buyer seat ID"),
+    sort_by: str = Query("reached", pattern="^(reached|spend|impressions|win_rate|name)$"),
+    sort_dir: str = Query("desc", pattern="^(asc|desc)$"),
     store=Depends(get_store),
     user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
@@ -166,7 +168,14 @@ async def get_config_breakdown(
         validate_identifier_integrity(buyer_id=resolved_buyer_id, billing_id=billing_id)
         await validate_billing_id_ownership(billing_id, resolved_buyer_id)
         svc = get_rtb_bidstream_service()
-        return await svc.get_config_breakdown(billing_id, by, days, resolved_buyer_id)
+        return await svc.get_config_breakdown(
+            billing_id,
+            by,
+            days,
+            resolved_buyer_id,
+            sort_by=sort_by,
+            sort_dir=sort_dir,
+        )
     except HTTPException:
         raise
     except Exception as e:

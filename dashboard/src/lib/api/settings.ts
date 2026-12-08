@@ -319,13 +319,23 @@ export interface ConfigCreativesResponse {
   message?: string;
 }
 
+export type ConfigBreakdownSortBy = 'name' | 'spend' | 'reached' | 'impressions' | 'win_rate';
+export type ConfigBreakdownSortDir = 'asc' | 'desc';
+
 export async function getConfigBreakdown(
   billingId: string,
   by: ConfigBreakdownType = 'size',
   buyerId?: string,
-  days: number = 7
+  days: number = 7,
+  sortBy: ConfigBreakdownSortBy = 'reached',
+  sortDir: ConfigBreakdownSortDir = 'desc'
 ): Promise<ConfigBreakdownResponse> {
-  const params = new URLSearchParams({ by, days: String(days) });
+  const params = new URLSearchParams({
+    by,
+    days: String(days),
+    sort_by: sortBy,
+    sort_dir: sortDir,
+  });
   if (buyerId) params.set("buyer_id", buyerId);
   return fetchApi<ConfigBreakdownResponse>(
     `/analytics/rtb-funnel/configs/${encodeURIComponent(billingId)}/breakdown?${params.toString()}`

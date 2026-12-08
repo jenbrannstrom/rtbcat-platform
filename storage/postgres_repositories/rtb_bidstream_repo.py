@@ -416,12 +416,41 @@ class RtbBidstreamRepository:
     # Config Breakdown (by type: size/geo/publisher/creative)
     # =========================================================================
 
+    @staticmethod
+    def _build_breakdown_order_by(
+        sort_by: str,
+        sort_dir: str,
+        *,
+        name_expr: str,
+        reached_expr: str = "COALESCE(SUM(reached_queries), 0)",
+        impressions_expr: str = "COALESCE(SUM(impressions), 0)",
+        spend_expr: str = "COALESCE(SUM(spend_micros), 0)",
+    ) -> str:
+        """Build a safe SQL ORDER BY clause for config breakdown queries."""
+        direction = "ASC" if sort_dir == "asc" else "DESC"
+        if sort_by == "spend":
+            return f"{spend_expr} {direction}, {reached_expr} DESC, {name_expr} ASC"
+        if sort_by == "impressions":
+            return f"{impressions_expr} {direction}, {reached_expr} DESC, {name_expr} ASC"
+        if sort_by == "win_rate":
+            win_rate_expr = (
+                f"CASE WHEN {reached_expr} > 0 "
+                f"THEN ({impressions_expr}::double precision / {reached_expr}) "
+                f"ELSE 0 END"
+            )
+            return f"{win_rate_expr} {direction}, {reached_expr} DESC, {name_expr} ASC"
+        if sort_by == "name":
+            return f"{name_expr} {direction}, {reached_expr} DESC"
+        return f"{reached_expr} {direction}, {spend_expr} DESC, {name_expr} ASC"
+
     async def get_config_breakdown_geo(
         self,
         billing_id: str,
         days: int,
         buyer_account_id: Optional[str] = None,
         limit: int = 50,
+        sort_by: str = "reached",
+        sort_dir: str = "desc",
     ) -> list[dict[str, Any]]:
         """Get geo breakdown for a config with canonical fallback."""
         if not await self.table_exists("fact_delivery_daily"):
@@ -438,6 +467,9 @@ class RtbBidstreamRepository:
             primary_where.append("buyer_account_id = %s")
             primary_params.append(buyer_account_id)
         primary_params.append(limit)
+        order_by = self._build_breakdown_order_by(
+            sort_by, sort_dir, name_expr="country"
+        )
 
         rows = await pg_query(
             f"""
@@ -451,7 +483,7 @@ class RtbBidstreamRepository:
             FROM fact_delivery_daily
             WHERE {" AND ".join(primary_where)}
             GROUP BY country, source_used
-            ORDER BY SUM(reached_queries) DESC
+            ORDER BY {order_by}
             LIMIT %s
             """,
             tuple(primary_params),
@@ -464,6 +496,8 @@ class RtbBidstreamRepository:
         days: int,
         buyer_account_id: Optional[str] = None,
         limit: int = 50,
+        sort_by: str = "reached",
+        sort_dir: str = "desc",
     ) -> list[dict[str, Any]]:
         """Get publisher breakdown for a config with canonical fallback."""
         if not await self.table_exists("fact_delivery_daily"):
@@ -480,6 +514,11 @@ class RtbBidstreamRepository:
             primary_where.append("buyer_account_id = %s")
             primary_params.append(buyer_account_id)
         primary_params.append(limit)
+        order_by = self._build_breakdown_order_by(
+            sort_by,
+            sort_dir,
+            name_expr="COALESCE(NULLIF(MAX(publisher_name), ''), publisher_id)",
+        )
 
         rows = await pg_query(
             f"""
@@ -494,7 +533,7 @@ class RtbBidstreamRepository:
             FROM fact_delivery_daily
             WHERE {" AND ".join(primary_where)}
             GROUP BY publisher_id, source_used
-            ORDER BY SUM(reached_queries) DESC
+            ORDER BY {order_by}
             LIMIT %s
             """,
             tuple(primary_params),
@@ -507,6 +546,8 @@ class RtbBidstreamRepository:
         days: int,
         buyer_account_id: Optional[str] = None,
         limit: int = 50,
+        sort_by: str = "reached",
+        sort_dir: str = "desc",
     ) -> list[dict[str, Any]]:
         """Get creative breakdown for a specific config with language info."""
         where = [
@@ -520,6 +561,14 @@ class RtbBidstreamRepository:
             params.append(buyer_account_id)
 
         params.append(limit)
+        order_by = self._build_breakdown_order_by(
+            sort_by,
+            sort_dir,
+            name_expr="d.creative_id",
+            reached_expr="COALESCE(SUM(d.reached_queries), 0)",
+            impressions_expr="COALESCE(SUM(d.impressions), 0)",
+            spend_expr="COALESCE(SUM(d.spend_micros), 0)",
+        )
 
         return await pg_query(
             f"""
@@ -534,7 +583,7 @@ class RtbBidstreamRepository:
             LEFT JOIN creatives c ON c.id = d.creative_id
             WHERE {" AND ".join(where)}
             GROUP BY d.creative_id
-            ORDER BY SUM(d.reached_queries) DESC
+            ORDER BY {order_by}
             LIMIT %s
             """,
             tuple(params),
@@ -546,6 +595,8 @@ class RtbBidstreamRepository:
         days: int,
         buyer_account_id: Optional[str] = None,
         limit: int = 50,
+        sort_by: str = "reached",
+        sort_dir: str = "desc",
     ) -> list[dict[str, Any]]:
         """Get size breakdown for a specific config."""
         where = [
@@ -559,6 +610,9 @@ class RtbBidstreamRepository:
             params.append(buyer_account_id)
 
         params.append(limit)
+        order_by = self._build_breakdown_order_by(
+            sort_by, sort_dir, name_expr="creative_size"
+        )
 
         return await pg_query(
             f"""
@@ -570,7 +624,7 @@ class RtbBidstreamRepository:
             FROM pretarg_size_daily
             WHERE {" AND ".join(where)}
             GROUP BY creative_size
-            ORDER BY SUM(reached_queries) DESC
+            ORDER BY {order_by}
             LIMIT %s
             """,
             tuple(params),

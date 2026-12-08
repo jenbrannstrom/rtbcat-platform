@@ -197,10 +197,20 @@ export function ConfigBreakdownPanel({
 
   // Query for breakdown data
   const { data, isLoading, error } = useQuery({
-    queryKey: ['config-breakdown', billing_id, activeTab, selectedBuyerId, days],
-    queryFn: () => getConfigBreakdown(billing_id, activeTab, selectedBuyerId || undefined, days),
+    queryKey: ['config-breakdown', billing_id, activeTab, selectedBuyerId, days, sortKey, sortDir],
+    queryFn: () =>
+      getConfigBreakdown(
+        billing_id,
+        activeTab,
+        selectedBuyerId || undefined,
+        days,
+        sortKey,
+        sortDir
+      ),
     enabled: isExpanded,
     staleTime: 30000, // Cache for 30 seconds
+    placeholderData: (previousData) =>
+      previousData?.breakdown_by === activeTab ? previousData : undefined,
   });
 
   const { data: configDetail } = useQuery({

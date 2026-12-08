@@ -502,6 +502,8 @@ class RtbBidstreamService:
         breakdown_type: str,
         days: int,
         buyer_account_id: Optional[str] = None,
+        sort_by: str = "reached",
+        sort_dir: str = "desc",
     ) -> dict[str, Any]:
         """Get detailed breakdown for a specific config."""
         table_map = {
@@ -572,7 +574,12 @@ class RtbBidstreamService:
 
         # Fetch breakdown data
         rows = await self._get_breakdown_rows(
-            breakdown_type, billing_id, days, buyer_account_id
+            breakdown_type,
+            billing_id,
+            days,
+            buyer_account_id,
+            sort_by=sort_by,
+            sort_dir=sort_dir,
         )
 
         # If the short window is empty, fall back to 30d so users still see
@@ -580,7 +587,12 @@ class RtbBidstreamService:
         if not rows and days < 30:
             fallback_days = 30
             fallback_rows = await self._get_breakdown_rows(
-                breakdown_type, billing_id, fallback_days, buyer_account_id
+                breakdown_type,
+                billing_id,
+                fallback_days,
+                buyer_account_id,
+                sort_by=sort_by,
+                sort_dir=sort_dir,
             )
             if fallback_rows:
                 rows = fallback_rows
@@ -632,23 +644,25 @@ class RtbBidstreamService:
         billing_id: str,
         days: int,
         buyer_account_id: Optional[str],
+        sort_by: str = "reached",
+        sort_dir: str = "desc",
     ) -> list[dict[str, Any]]:
         """Fetch breakdown rows from appropriate table."""
         if breakdown_type == "geo":
             return await self._repo.get_config_breakdown_geo(
-                billing_id, days, buyer_account_id
+                billing_id, days, buyer_account_id, sort_by=sort_by, sort_dir=sort_dir
             )
         elif breakdown_type == "publisher":
             return await self._repo.get_config_breakdown_publisher(
-                billing_id, days, buyer_account_id
+                billing_id, days, buyer_account_id, sort_by=sort_by, sort_dir=sort_dir
             )
         elif breakdown_type == "creative":
             return await self._repo.get_config_breakdown_creative(
-                billing_id, days, buyer_account_id
+                billing_id, days, buyer_account_id, sort_by=sort_by, sort_dir=sort_dir
             )
         else:  # size
             return await self._repo.get_config_breakdown_size(
-                billing_id, days, buyer_account_id
+                billing_id, days, buyer_account_id, sort_by=sort_by, sort_dir=sort_dir
             )
 
     async def _get_config_target_countries(
