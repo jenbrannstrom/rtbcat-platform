@@ -195,11 +195,16 @@ class ActionsService:
                 "message": f"Would apply {len(changes)} changes: {', '.join(change_list)}",
             }
 
-        await self._snapshots.create_snapshot(
+        before_snapshot = await self._snapshots.create_snapshot(
             billing_id=billing_id,
             snapshot_name="Auto-snapshot before changes",
             snapshot_type="before_change",
             notes="Created before applying pending changes",
+        )
+        snapshot_id = (
+            before_snapshot.get("id")
+            if isinstance(before_snapshot, dict)
+            else before_snapshot if isinstance(before_snapshot, int) else None
         )
 
         local_refresh_succeeded = None
@@ -247,6 +252,33 @@ class ActionsService:
                     "changes": commit_changes,
                 },
             )
+
+        if applied > 0 and snapshot_id:
+            try:
+                summary_items = [
+                    f"{c.get('change_type')}: {c.get('value')}"
+                    for c in changes[:5]
+                ]
+                if len(changes) > 5:
+                    summary_items.append(f"+{len(changes) - 5} more")
+                changes_summary = ", ".join(summary_items)
+                comparison_name = f"Push ({applied} change{'s' if applied != 1 else ''})"
+                await self._snapshots.create_comparison(
+                    billing_id=billing_id,
+                    comparison_name=comparison_name,
+                    before_snapshot_id=snapshot_id,
+                    before_start_date=None,
+                    before_end_date=None,
+                    auto_created=True,
+                    changes_summary=changes_summary,
+                )
+            except Exception:
+                logger.warning(
+                    "Auto-creating post-push comparison failed for billing %s (snapshot_id=%s)",
+                    billing_id,
+                    snapshot_id,
+                    exc_info=True,
+                )
 
         return {
             "status": "completed",

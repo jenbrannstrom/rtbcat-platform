@@ -153,7 +153,7 @@ async def get_config_breakdown(
     buyer_id: Optional[str] = Query(None, description="Filter by buyer seat ID"),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    sort_by: str = Query("reached", pattern="^(reached|spend|impressions|win_rate|name)$"),
+    sort_by: str = Query("reached", pattern="^(reached|spend|impressions|win_rate|wasted_qps|name)$"),
     sort_dir: str = Query("desc", pattern="^(asc|desc)$"),
     store=Depends(get_store),
     user: User = Depends(get_current_user),

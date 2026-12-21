@@ -8,7 +8,7 @@ import logging
 import time
 from typing import Any
 
-from services.qps_rates import _safe_rate, qps_rates
+from services.qps_rates import _safe_rate, qps_rates, qps_waste_metrics
 from utils.list_payloads import parse_list_payload
 
 from storage.postgres_repositories.home_repo import HomeAnalyticsRepository
@@ -257,6 +257,7 @@ class HomeAnalyticsService:
         win_rate = _safe_rate(total_impressions, effective_reached)
         waste_rate = 100 - win_rate
 
+        funnel_window_seconds = max(days, 1) * 86400
         publishers = []
         for row in publisher_rows:
             reached = row["reached"] or 0
@@ -271,6 +272,7 @@ class HomeAnalyticsService:
                 pub_win_rate = _safe_rate(imps, reached)
             raw_name = row["publisher_name"]
             name = (raw_name or "").strip() or "Unknown publisher"
+            pub_waste = qps_waste_metrics(reached, imps, funnel_window_seconds)
             publishers.append(
                 {
                     "publisher_id": row["publisher_id"],
@@ -279,6 +281,8 @@ class HomeAnalyticsService:
                     "bids": bids,
                     "impressions": imps,
                     "auctions_won": wins,
+                    "wasted_queries": pub_waste["wasted_queries"],
+                    "wasted_qps": pub_waste["wasted_qps"],
                     **qps_rates(imps, reached, wins, row.get("bids_in_auction")),
                     "bid_win_rate_pct": round(_safe_rate(wins, bids), 2) if bids else None,
                     "win_rate": round(pub_win_rate, 2),
@@ -297,6 +301,7 @@ class HomeAnalyticsService:
                 geo_win_rate = _safe_rate(wins, bids)
             else:
                 geo_win_rate = _safe_rate(imps, reached)
+            geo_waste = qps_waste_metrics(reached, imps, funnel_window_seconds)
             geos.append(
                 {
                     "country": row["country"],
@@ -304,6 +309,8 @@ class HomeAnalyticsService:
                     "bids": bids,
                     "impressions": imps,
                     "auctions_won": wins,
+                    "wasted_queries": geo_waste["wasted_queries"],
+                    "wasted_qps": geo_waste["wasted_qps"],
                     **qps_rates(imps, reached, wins, row.get("bids_in_auction")),
                     "bid_win_rate_pct": round(_safe_rate(wins, bids), 2) if bids else None,
                     "win_rate": round(geo_win_rate, 2),
@@ -433,12 +440,14 @@ class HomeAnalyticsService:
         configs = []
         total_reached = 0
         total_impressions = 0
+        window_seconds = max(effective_days, 1) * 86400
 
         for row in rows:
             reached = row["total_reached"] or 0
             impressions = row["total_impressions"] or 0
             bids_in_auction = row["total_bids_in_auction"] or 0
             auctions_won = row["total_auctions_won"] or 0
+            maximum_qps = row.get("maximum_qps")
 
             # QPS efficiency: impressions / reached_queries (consistent with
             # overall_win_rate_pct and config breakdown tabs).
@@ -447,6 +456,15 @@ class HomeAnalyticsService:
                 round(_safe_rate(auctions_won, bids_in_auction), 1)
                 if bids_in_auction > 0
                 else None
+            )
+            waste_metrics = qps_waste_metrics(
+                reached,
+                impressions,
+                window_seconds,
+                bids=row.get("total_bids"),
+                bids_in_auction=row.get("total_bids_in_auction"),
+                auctions_won=row.get("total_auctions_won"),
+                maximum_qps=maximum_qps,
             )
 
             configs.append(
@@ -457,6 +475,8 @@ class HomeAnalyticsService:
                     "bids": row.get("total_bids") or 0,
                     "bids_in_auction": bids_in_auction,
                     **qps_rates(impressions, reached),
+                    **waste_metrics,
+                    "maximum_qps": maximum_qps,
                     "impressions": impressions,
                     "win_rate_pct": round(delivery_win_rate, 1),
                     "waste_pct": round(100 - delivery_win_rate, 1),
@@ -465,7 +485,7 @@ class HomeAnalyticsService:
                         "format": ", ".join(parse_list_payload(row.get("included_formats"))) or "Unknown",
                         "geos": parse_list_payload(row.get("included_geos")),
                         "platforms": parse_list_payload(row.get("included_platforms")),
-                        "qps_limit": row.get("maximum_qps"),
+                        "qps_limit": maximum_qps,
                         "budget_usd": None,
                     },
                     "sizes": parse_list_payload(row.get("included_sizes")),

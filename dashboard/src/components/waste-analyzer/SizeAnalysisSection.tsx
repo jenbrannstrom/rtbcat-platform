@@ -15,9 +15,22 @@ interface SizeBarProps {
   size: string;
   requests: number;
   impressions: number;
+  wastedQps: number;
   hasCreative: boolean;
   creativeCount: number;
   maxRequests: number;
+}
+
+function computeSizeWastedQps(
+  reached: number,
+  impressions: number,
+  days: number,
+  precomputed?: unknown,
+): number {
+  if (precomputed !== undefined && precomputed !== null && Number.isFinite(Number(precomputed))) {
+    return Math.max(0, Number(precomputed));
+  }
+  return Math.max(0, reached - impressions) / (Math.max(days, 1) * 86400);
 }
 
 /**
@@ -27,6 +40,7 @@ function SizeBar({
   size,
   requests,
   impressions,
+  wastedQps,
   hasCreative,
   creativeCount,
   maxRequests
@@ -49,8 +63,11 @@ function SizeBar({
           style={{ width: `${impressionsWidth}%` }}
         />
       </div>
-      <div className="w-20 text-right text-sm">
+      <div className="w-20 text-right text-sm tabular-nums">
         {formatNumber(requests)}
+      </div>
+      <div className={`w-24 text-right text-sm tabular-nums ${wastedQps > 0 ? "text-red-700 font-medium" : "text-gray-500"}`}>
+        {wastedQps.toFixed(2)}
       </div>
       <div className="w-24 text-right text-sm">
         {hasCreative ? (
@@ -94,12 +111,18 @@ export function SizeAnalysisSection({ days, buyerId }: SizeAnalysisSectionProps)
   const gaps = data?.gaps || [];
   const noCreativeRows = gaps
     .map((g) => {
-      const daily = g.daily_estimate || (g.queries_received || 0) / Math.max(days, 1);
+      const reached = g.queries_received || 0;
+      const impressions = g.impressions_won ?? 0;
       return {
         size: g.size,
-        reached: g.queries_received || 0,
-        impressions: g.impressions_won ?? 0,
-        wastedQps: Math.max(0, daily - (g.impressions_won ?? 0) / Math.max(days, 1)) / 86400,
+        reached,
+        impressions,
+        wastedQps: computeSizeWastedQps(
+          reached,
+          impressions,
+          days,
+          (g as { wasted_qps?: unknown }).wasted_qps,
+        ),
       };
     })
     .sort((a, b) => b.wastedQps - a.wastedQps);
@@ -155,18 +178,42 @@ export function SizeAnalysisSection({ days, buyerId }: SizeAnalysisSectionProps)
   const coveredSizes = data.covered_sizes || [];
 
   const allSizes = [
-    ...coveredSizes.map(s => ({ ...s, hasCreative: true, requests: s.reached_queries || s.impressions })),
-    ...gaps.map(g => ({
-      size: g.size,
-      format: g.format,
-      impressions: g.impressions_won ?? 0,
-      spend_usd: 0,
-      creative_count: 0,
-      ctr_pct: 0,
-      hasCreative: false,
-      requests: g.queries_received
-    }))
-  ].sort((a, b) => b.requests - a.requests);
+    ...coveredSizes.map(s => {
+      const requests = s.reached_queries || s.impressions;
+      const impressions = s.impressions || 0;
+      return {
+        ...s,
+        hasCreative: true,
+        requests,
+        wastedQps: computeSizeWastedQps(
+          requests,
+          impressions,
+          days,
+          (s as { wasted_qps?: unknown }).wasted_qps,
+        ),
+      };
+    }),
+    ...gaps.map(g => {
+      const requests = g.queries_received || 0;
+      const impressions = g.impressions_won ?? 0;
+      return {
+        size: g.size,
+        format: g.format,
+        impressions,
+        spend_usd: 0,
+        creative_count: 0,
+        ctr_pct: 0,
+        hasCreative: false,
+        requests,
+        wastedQps: computeSizeWastedQps(
+          requests,
+          impressions,
+          days,
+          (g as { wasted_qps?: unknown }).wasted_qps,
+        ),
+      };
+    })
+  ].sort((a, b) => (b.wastedQps - a.wastedQps) || (b.requests - a.requests));
 
   const maxRequests = Math.max(...allSizes.map(s => s.requests), 1);
 
@@ -210,6 +257,7 @@ export function SizeAnalysisSection({ days, buyerId }: SizeAnalysisSectionProps)
                 <div className="w-24">{t.creatives.size}</div>
                 <div className="flex-1">{t.wasteAnalysis.trafficDistribution}</div>
                 <div className="w-20 text-right">{t.wasteAnalysis.requests}</div>
+                <div className="w-24 text-right">{t.wasteAnalysis.wastedQps}</div>
                 <div className="w-24 text-right">{t.wasteAnalysis.winRate}</div>
                 <div className="w-16 text-right">{t.wasteAnalysis.creatives}</div>
               </div>
@@ -219,6 +267,7 @@ export function SizeAnalysisSection({ days, buyerId }: SizeAnalysisSectionProps)
                   size={s.size}
                   requests={s.requests}
                   impressions={s.impressions}
+                  wastedQps={s.wastedQps}
                   hasCreative={s.hasCreative}
                   creativeCount={s.creative_count}
                   maxRequests={maxRequests}

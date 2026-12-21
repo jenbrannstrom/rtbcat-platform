@@ -28,6 +28,14 @@ export interface PretargetingConfig {
   impressions: number;
   win_rate: number;
   waste_rate: number;
+  wasted_queries?: number;
+  wasted_qps?: number;
+  avg_qps?: number;
+  cap_utilization_pct?: number | null;
+  no_bid_queries?: number | null;
+  filtered_bids?: number | null;
+  auction_losses?: number | null;
+  render_losses?: number | null;
   has_performance: boolean;
   metrics_delayed?: boolean;
   pending_changes_count?: number;
@@ -46,6 +54,14 @@ function formatNumber(n: number): string {
   if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
   if (n >= 1000) return `${(n / 1000).toFixed(1)}K`;
   return n.toString();
+}
+
+function formatQps(qps: number): string {
+  if (!Number.isFinite(qps) || qps <= 0) return '0';
+  if (qps >= 1000) return `${(qps / 1000).toFixed(1)}K`;
+  if (qps >= 10) return qps.toFixed(1);
+  if (qps >= 1) return qps.toFixed(1);
+  return qps.toFixed(2);
 }
 
 // Geo display component that fetches names from the database
@@ -177,6 +193,13 @@ export function PretargetingConfigCard({ config, isExpanded, onToggleExpand }: P
   const queryClient = useQueryClient();
   const winRate = asNumber(config.win_rate);
   const wasteRate = asNumber(config.waste_rate);
+  const wastedQps = asNumber(config.wasted_qps);
+  const avgQps = config.avg_qps !== undefined ? asNumber(config.avg_qps) : undefined;
+  const hasStageBreakdown =
+    config.no_bid_queries != null ||
+    config.filtered_bids != null ||
+    config.auction_losses != null ||
+    config.render_losses != null;
 
   const { data: configDetail, isFetching: configDetailFetching } = useQuery({
     queryKey: ['pretargeting-detail', config.billing_id],
@@ -184,6 +207,17 @@ export function PretargetingConfigCard({ config, isExpanded, onToggleExpand }: P
     enabled: expanded || isEditingQps || (config.pending_changes_count ?? 0) > 0,
     staleTime: 30_000,
   });
+
+  const effectiveCap = configDetail?.effective_maximum_qps ?? configDetail?.maximum_qps ?? config.maximum_qps;
+  const capUtilizationPct =
+    config.cap_utilization_pct !== undefined && config.cap_utilization_pct !== null
+      ? config.cap_utilization_pct
+      : effectiveCap && effectiveCap > 0 && avgQps !== undefined
+        ? Math.round((avgQps / effectiveCap) * 1000) / 10
+        : null;
+  const isCapConstrained = capUtilizationPct !== null && capUtilizationPct >= 85;
+  const isCapOverAllocated =
+    capUtilizationPct !== null && capUtilizationPct < 20 && config.has_performance && wasteRate >= 70;
 
   const nameMutation = useMutation({
     mutationFn: ({ billingId, userName }: { billingId: string; userName: string }) =>
@@ -602,6 +636,27 @@ export function PretargetingConfigCard({ config, isExpanded, onToggleExpand }: P
                 ) : (
                   <div className="flex items-center gap-1">
                     <span className="text-xs font-medium text-gray-700">{qpsInput || '—'}</span>
+                    {config.has_performance && effectiveCap && effectiveCap > 0 && avgQps !== undefined && capUtilizationPct !== null && (
+                      <span
+                        className={cn(
+                          'rounded-sm px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap',
+                          isCapConstrained
+                            ? 'bg-red-100 text-red-700'
+                            : isCapOverAllocated
+                              ? 'bg-blue-100 text-blue-700'
+                              : 'bg-gray-100 text-gray-600'
+                        )}
+                        title={
+                          isCapConstrained
+                            ? 'Cap constrained (>=85% QPS utilization)'
+                            : isCapOverAllocated
+                              ? 'Over-allocated cap (<20% utilization with high waste)'
+                              : 'Average QPS vs. configured maximum QPS cap'
+                        }
+                      >
+                        {formatQps(avgQps)} / {formatQps(effectiveCap)} ({capUtilizationPct.toFixed(0)}%)
+                      </span>
+                    )}
                     {latestPendingQpsChange && (
                       <span className="rounded-sm bg-amber-100 px-1 py-0.5 text-[10px] text-amber-800">
                         {t.pretargeting.cardPendingLabel}: {latestPendingQpsChange.value}
@@ -628,15 +683,32 @@ export function PretargetingConfigCard({ config, isExpanded, onToggleExpand }: P
         )}
 
         {/* Metrics summary */}
-        <div className="flex items-center gap-4 text-xs shrink-0">
-          <span className="text-gray-600 w-16 text-right">
+        <div className="flex items-center gap-3 text-xs shrink-0">
+          <span className="text-gray-600 w-16 text-right font-mono">
             {config.has_performance ? formatNumber(config.reached) : '--'}
+          </span>
+          <span
+            className={cn(
+              'w-20 text-right font-mono font-semibold',
+              !config.has_performance
+                ? 'text-gray-400'
+                : isCriticalWaste
+                  ? 'text-red-600'
+                  : isHighWaste
+                    ? 'text-orange-600'
+                    : 'text-gray-700'
+            )}
+            title="Wasted QPS (unfilled reached queries per second)"
+          >
+            {config.has_performance && config.wasted_qps !== undefined
+              ? `${formatQps(wastedQps)}/s`
+              : '--'}
           </span>
           {config.has_performance ? (
             <>
               <span
                 className={cn(
-                  'w-14 text-right font-medium',
+                  'w-16 text-right font-medium',
                   winRate >= 50 && 'text-green-600',
                   winRate >= 30 && winRate < 50 && 'text-yellow-600',
                   winRate < 30 && 'text-red-600'
@@ -659,7 +731,7 @@ export function PretargetingConfigCard({ config, isExpanded, onToggleExpand }: P
             </>
           ) : (
             <>
-              <span className="w-14 text-right text-gray-400">--</span>
+              <span className="w-16 text-right text-gray-400">--</span>
               <span className="w-14 text-right text-gray-400">{t.pretargeting.cardNoData}</span>
               <div className="w-16 h-1.5 bg-gray-200 rounded-full" />
             </>
@@ -834,6 +906,47 @@ export function PretargetingConfigCard({ config, isExpanded, onToggleExpand }: P
               </button>
             </div>
           </div>
+
+          {/* 4-stage funnel loss breakdown strip */}
+          {config.has_performance && hasStageBreakdown && (
+            <div className="px-4 py-2 border-b bg-white/80 flex flex-wrap items-center gap-4 text-xs text-gray-600">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                4-Stage Loss Split
+              </span>
+              {config.no_bid_queries != null && (
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-gray-500">No-Bid:</span>
+                  <span className="font-mono font-medium text-gray-900">
+                    {formatNumber(config.no_bid_queries)}
+                  </span>
+                </span>
+              )}
+              {config.filtered_bids != null && (
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-gray-500">Filtered Bids:</span>
+                  <span className="font-mono font-medium text-orange-700">
+                    {formatNumber(config.filtered_bids)}
+                  </span>
+                </span>
+              )}
+              {config.auction_losses != null && (
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-gray-500">Auction Loss:</span>
+                  <span className="font-mono font-medium text-amber-700">
+                    {formatNumber(config.auction_losses)}
+                  </span>
+                </span>
+              )}
+              {config.render_losses != null && (
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-gray-500">Render Loss:</span>
+                  <span className="font-mono font-medium text-red-700">
+                    {formatNumber(config.render_losses)}
+                  </span>
+                </span>
+              )}
+            </div>
+          )}
 
           {/* History Panel - toggled via button */}
           {showHistory && (

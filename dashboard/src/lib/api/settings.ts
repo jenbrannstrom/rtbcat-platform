@@ -280,6 +280,8 @@ export interface ConfigBreakdownItem {
   spend_usd?: number;
   reached: number;
   impressions: number;
+  wasted_queries?: number;
+  wasted_qps?: number;
   win_rate: number;
   waste_rate: number;
   data_scope?: "billing" | "buyer_fallback";
@@ -303,6 +305,10 @@ export interface ConfigBreakdownResponse {
   requested_days?: number;
   effective_days?: number;
   has_funnel_metrics?: boolean;
+  attribution_coverage_pct?: number | null;
+  config_total_reached?: number;
+  attributed_reached?: number;
+  unattributed_reached?: number;
 }
 
 export interface ConfigCreativesItem {
@@ -319,7 +325,7 @@ export interface ConfigCreativesResponse {
   message?: string;
 }
 
-export type ConfigBreakdownSortBy = 'name' | 'spend' | 'reached' | 'impressions' | 'win_rate';
+export type ConfigBreakdownSortBy = 'name' | 'spend' | 'reached' | 'impressions' | 'win_rate' | 'wasted_qps';
 export type ConfigBreakdownSortDir = 'asc' | 'desc';
 
 export async function getConfigBreakdown(

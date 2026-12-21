@@ -14,6 +14,17 @@ import { formatNumber } from "./FunnelCard";
 interface PublisherPerformanceSectionProps {
   publishers: PublisherPerformance[];
   seatName?: string;
+  days?: number;
+}
+
+function getPublisherWastedQps(pub: PublisherPerformance, days: number): number {
+  const precomputed = (pub as { wasted_qps?: unknown }).wasted_qps;
+  if (precomputed !== undefined && precomputed !== null && Number.isFinite(Number(precomputed))) {
+    return Math.max(0, Number(precomputed));
+  }
+  const reached = asNumber(pub.reached_queries);
+  const impressions = asNumber(pub.impressions);
+  return Math.max(0, reached - impressions) / (Math.max(days, 1) * 86400);
 }
 
 function formatSpendUsd(value: number | null | undefined): string {
@@ -29,7 +40,7 @@ function formatSpendUsd(value: number | null | undefined): string {
  * Publisher Performance Section.
  * Shows publisher win rates categorized by performance tier.
  */
-export function PublisherPerformanceSection({ publishers, seatName }: PublisherPerformanceSectionProps) {
+export function PublisherPerformanceSection({ publishers, seatName, days = 7 }: PublisherPerformanceSectionProps) {
   const { selectedBuyerId } = useAccount();
   const { t } = useTranslation();
   const importHref = toBuyerScopedPath("/import", selectedBuyerId);
@@ -91,8 +102,12 @@ export function PublisherPerformanceSection({ publishers, seatName }: PublisherP
     );
   }
 
-  const rows = publishers.filter(p => `${p.publisher_name} ${p.publisher_id}`.toLowerCase().includes(search.trim().toLowerCase()))
-    .sort((a, b) => asNumber(b.reached_queries) - asNumber(a.reached_queries));
+  const rows = publishers
+    .filter(p => `${p.publisher_name} ${p.publisher_id}`.toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((a, b) => {
+      const diff = getPublisherWastedQps(b, days) - getPublisherWastedQps(a, days);
+      return diff !== 0 ? diff : asNumber(b.reached_queries) - asNumber(a.reached_queries);
+    });
   const rate = (p: PublisherPerformance) => asNumber(p.delivery_win_rate_pct ?? p.win_rate);
   const delivered = rows.filter(p => asNumber(p.impressions) > 0 && asNumber(p.reached_queries) > 0);
   const groups: [string, PublisherPerformance[]][] = [
@@ -133,22 +148,28 @@ export function PublisherPerformanceSection({ publishers, seatName }: PublisherP
           <h4 className="font-medium mb-2">{label} · {items.length}</h4>
           <table className="w-full text-right text-sm tabular-nums">
             <thead className="text-xs text-gray-500"><tr>
-              <th className="text-left">Publisher</th><th>Reached ↓</th><th>Avg QPS</th>
+              <th className="text-left">Publisher</th><th>Reached</th><th>Wasted QPS ↓</th><th>Avg QPS</th>
               <th>Impressions</th><th>Delivery</th>{hasSpendData && <th>Spend</th>}<th>Action</th>
             </tr></thead>
-            <tbody>{items.map(pub => (
+            <tbody>{items.map(pub => {
+              const wastedQps = getPublisherWastedQps(pub, days);
+              return (
               <tr key={pub.publisher_id} className="border-b border-gray-100">
                 <td className="text-left py-2 max-w-60 truncate" title={pub.publisher_name}>
                   {pub.publisher_name}<div className="text-xs text-gray-500">{pub.publisher_id}</div>
                 </td>
                 <td>{asNumber(pub.reached_queries).toLocaleString()}</td>
+                <td className={wastedQps > 0 ? "text-red-700 font-medium" : "text-gray-500"}>
+                  {wastedQps.toFixed(3)}
+                </td>
                 <td>{pub.avg_qps == null ? "—" : asNumber(pub.avg_qps).toFixed(3)}</td>
                 <td>{formatNumber(asNumber(pub.impressions))}</td>
                 <td>{asNumber(pub.reached_queries) ? rate(pub).toFixed(2) + "%" : "—"}</td>
                 {hasSpendData && <td>{formatSpendUsd(pub.spend_usd)}</td>}
                 <td>{asNumber(pub.reached_queries) > 0 && <BlockInConfig kind="publisher" value={pub.publisher_id} />}</td>
               </tr>
-            ))}</tbody>
+              );
+            })}</tbody>
           </table>
         </section>
       ))}

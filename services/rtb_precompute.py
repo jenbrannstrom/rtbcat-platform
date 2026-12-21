@@ -283,20 +283,65 @@ async def refresh_rtb_summaries(
     )
     platform_rows = _run_rtb_query(
         sql=f"""
+            WITH buyer_spend_platform AS (
+                SELECT
+                    metric_date,
+                    COALESCE(buyer_account_id, '') AS buyer_account_id,
+                    platform,
+                    SUM(reached_queries) AS reached_queries,
+                    SUM(impressions) AS impressions,
+                    SUM(clicks) AS clicks,
+                    SUM(spend_micros) AS spend_micros
+                FROM {rtb_daily_src}
+                WHERE metric_date BETWEEN @start_date AND @end_date
+                  AND TRIM(buyer_account_id) != ''
+                  AND report_type = 'buyer_spend'
+                  AND platform IS NOT NULL
+                  AND LOWER(TRIM(platform)) NOT IN ('', 'unknown'){buyer_clause}
+                GROUP BY metric_date, COALESCE(buyer_account_id, ''), platform
+            ),
+            bidstream_platform AS (
+                SELECT
+                    metric_date,
+                    COALESCE(buyer_account_id, '') AS buyer_account_id,
+                    platform,
+                    SUM(reached_queries) AS reached_queries,
+                    SUM(impressions) AS impressions,
+                    SUM(clicks) AS clicks,
+                    CAST(0 AS INT64) AS spend_micros
+                FROM {bidstream_src}
+                WHERE metric_date BETWEEN @start_date AND @end_date
+                  AND TRIM(COALESCE(buyer_account_id, '')) != ''
+                  AND platform IS NOT NULL
+                  AND LOWER(TRIM(platform)) NOT IN ('', 'unknown'){buyer_clause}
+                GROUP BY metric_date, COALESCE(buyer_account_id, ''), platform
+            )
             SELECT
                 metric_date,
-                COALESCE(buyer_account_id, '') AS buyer_account_id,
+                buyer_account_id,
                 platform,
-                SUM(reached_queries) AS reached_queries,
-                SUM(impressions) AS impressions,
-                SUM(clicks) AS clicks,
-                SUM(spend_micros) AS spend_micros
-            FROM {rtb_daily_src}
-            WHERE metric_date BETWEEN @start_date AND @end_date
-              AND TRIM(buyer_account_id) != ''
-              AND report_type = 'buyer_spend'
-              AND LOWER(TRIM(platform)) NOT IN ('', 'unknown'){buyer_clause}
-            GROUP BY metric_date, COALESCE(buyer_account_id, ''), platform
+                reached_queries,
+                impressions,
+                clicks,
+                spend_micros
+            FROM buyer_spend_platform
+            UNION ALL
+            SELECT
+                bp.metric_date,
+                bp.buyer_account_id,
+                bp.platform,
+                bp.reached_queries,
+                bp.impressions,
+                bp.clicks,
+                bp.spend_micros
+            FROM bidstream_platform bp
+            LEFT JOIN (
+                SELECT DISTINCT metric_date, buyer_account_id
+                FROM buyer_spend_platform
+            ) sp
+              ON bp.metric_date = sp.metric_date
+             AND bp.buyer_account_id = sp.buyer_account_id
+            WHERE sp.buyer_account_id IS NULL
         """,
         params=[
             bigquery.ScalarQueryParameter("start_date", "DATE", start_date_value),

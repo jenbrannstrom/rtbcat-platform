@@ -260,18 +260,36 @@ function ComparisonCard({ comparison }: { comparison: SnapshotComparison }) {
   const client = useQueryClient();
   const complete = useMutation({
     mutationFn: () => completeComparison(comparison.id),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['comparisons', comparison.billing_id] }),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: ['comparisons', comparison.billing_id] });
+      client.invalidateQueries({ queryKey: ['comparison-summary'] });
+    },
   });
   const isComplete = comparison.status === 'completed';
 
   return (
     <div className="bg-white border rounded-lg p-3 text-sm">
       <div className="flex justify-between items-start mb-2">
-        <div>
-          <div className="font-medium text-gray-900">{comparison.comparison_name}</div>
+        <div className="min-w-0 pr-2">
+          <div className="font-medium text-gray-900 flex items-center gap-1.5 flex-wrap">
+            <span>{comparison.comparison_name}</span>
+            {comparison.auto_created && (
+              <span className="inline-flex items-center rounded-sm bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-700">
+                {t.pretargeting.snapshotPanelAutoTag}
+              </span>
+            )}
+          </div>
           <div className="text-xs text-gray-500">
             {formatDate(comparison.before_start_date, language)} - {formatDate(comparison.before_end_date, language)}
           </div>
+          {comparison.changes_summary && (
+            <div
+              className="mt-1 text-xs text-gray-600 font-mono truncate"
+              title={comparison.changes_summary}
+            >
+              {comparison.changes_summary}
+            </div>
+          )}
         </div>
         <span
           className={cn(

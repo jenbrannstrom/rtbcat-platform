@@ -36,6 +36,14 @@ function formatNumber(n: number): string {
   return n.toLocaleString();
 }
 
+function formatQps(qps: number): string {
+  if (!Number.isFinite(qps) || qps <= 0) return '0';
+  if (qps >= 1000) return `${(qps / 1000).toFixed(1)}K`;
+  if (qps >= 10) return qps.toFixed(1);
+  if (qps >= 1) return qps.toFixed(1);
+  return qps.toFixed(2);
+}
+
 // Individual recommendation card
 function RecommendationCard({
   recommendation,
@@ -117,13 +125,22 @@ function RecommendationCard({
               <h4 className="font-medium text-gray-900">{recommendation.title}</h4>
               <p className="text-sm text-gray-600 mt-1">{recommendation.description}</p>
 
-              {recommendation.estimated_savings && (
-                <div className="mt-2 inline-flex items-center gap-1 px-2 py-1 bg-green-100 text-green-700 rounded-sm text-xs font-medium">
-                  {t.pretargeting.recommendationsSaveQpsPerDay.replace(
-                    '{count}',
-                    formatNumber(recommendation.estimated_savings.qps_per_day)
-                  )}
-                  {recommendation.estimated_savings.usd_per_month && (
+              {(recommendation.estimated_savings || recommendation.wasted_qps !== undefined) && (
+                <div className="mt-2 inline-flex items-center gap-1.5 px-2 py-1 bg-green-100 text-green-700 rounded-sm text-xs font-medium">
+                  {recommendation.wasted_qps !== undefined && recommendation.wasted_qps > 0 ? (
+                    <span>
+                      ~{formatQps(recommendation.wasted_qps)} wasted QPS
+                      {recommendation.estimated_savings?.qps_per_day
+                        ? ` (${formatNumber(Math.round(recommendation.estimated_savings.qps_per_day))} queries/day)`
+                        : ''}
+                    </span>
+                  ) : recommendation.estimated_savings ? (
+                    t.pretargeting.recommendationsSaveQpsPerDay.replace(
+                      '{count}',
+                      formatNumber(recommendation.estimated_savings.qps_per_day)
+                    )
+                  ) : null}
+                  {recommendation.estimated_savings?.usd_per_month && (
                     <span>
                       {t.pretargeting.recommendationsPerMonthSuffix.replace(
                         '{amount}',
@@ -146,11 +163,19 @@ function RecommendationCard({
             </button>
 
             {recommendation.data?.billing_id ? (
-              <button className="text-sm font-medium text-blue-700"
-                onClick={() => onConfigSelect?.(recommendation.data!.billing_id!)}>Review config</button>
+              <button
+                type="button"
+                className="px-2.5 py-1 text-xs font-medium rounded-sm bg-blue-600 text-white hover:bg-blue-700 transition-colors"
+                onClick={() => onConfigSelect?.(recommendation.data!.billing_id!)}
+              >
+                Inspect config
+              </button>
             ) : (
-              <Link className="text-sm font-medium text-blue-700" href={toBuyerScopedPath("/qps/size", selectedBuyerId)}>
-                Review sizes
+              <Link
+                className="px-2.5 py-1 text-xs font-medium rounded-sm bg-blue-600 text-white hover:bg-blue-700 transition-colors"
+                href={toBuyerScopedPath("/qps/size", selectedBuyerId)}
+              >
+                Stage Block
               </Link>
             )}
 
@@ -252,6 +277,7 @@ export function RecommendedOptimizationsPanel({
 
   // Generate recommendations from size coverage and config performance
   const recommendations: PretargetingRecommendation[] = [];
+  const windowSeconds = Math.max(days, 1) * 86400;
 
   // Size mismatch recommendations
   if (sizeCoverage?.gaps && sizeCoverage.gaps.length > 0) {
@@ -259,10 +285,11 @@ export function RecommendedOptimizationsPanel({
       (g: SizeGap) => g.recommendation === 'BLOCK_IN_PRETARGETING'
     );
     if (highPriorityGaps.length > 0) {
-      const totalQps = highPriorityGaps.reduce(
+      const totalDailyQueries = highPriorityGaps.reduce(
         (sum: number, g: SizeGap) => sum + (g.daily_estimate || g.queries_received / Math.max(days, 1)),
         0
       );
+      const totalWastedQps = Math.round((totalDailyQueries / 86400) * 1000) / 1000;
       recommendations.push({
         id: 'size-mismatch-1',
         type: 'size_mismatch',
@@ -270,8 +297,10 @@ export function RecommendedOptimizationsPanel({
         description: t.pretargeting.recommendationsSizeMismatchDescription.replace('{count}', String(highPriorityGaps.length)),
         reasoning:
           t.pretargeting.recommendationsSizeMismatchReasoning,
+        wasted_qps: totalWastedQps,
         estimated_savings: {
-          qps_per_day: totalQps,
+          qps_per_day: totalDailyQueries,
+          wasted_qps: totalWastedQps,
         },
         data: {
           sizes: highPriorityGaps.map((g: SizeGap) => g.size),
@@ -280,15 +309,24 @@ export function RecommendedOptimizationsPanel({
     }
   }
 
-  // Config underperforming recommendations
+  // Config underperforming recommendations — rank by highest wasted_qps
   if (configPerformance?.configs && configPerformance.configs.length > 0) {
     const reached = configPerformance.configs.reduce((sum, c) => sum + Number(c.reached), 0);
     const impressions = configPerformance.configs.reduce((sum, c) => sum + Number(c.impressions), 0);
     const avgWinRate = reached ? Math.min(100, 100 * impressions / reached) : 0;
-    const underperforming = configPerformance.configs.filter(
-      (c: ConfigPerformanceItem) => c.win_rate_pct < avgWinRate * 0.7 && c.reached > 1000
-    );
+    const getConfigWastedQps = (c: ConfigPerformanceItem): number => {
+      if (c.wasted_qps !== undefined && Number.isFinite(c.wasted_qps)) {
+        return c.wasted_qps;
+      }
+      const wastedQueries = Math.max(Number(c.reached) - Number(c.impressions), 0);
+      return Math.round((wastedQueries / windowSeconds) * 1000) / 1000;
+    };
+    const underperforming = configPerformance.configs
+      .filter((c: ConfigPerformanceItem) => c.win_rate_pct < avgWinRate * 0.7 && c.reached > 1000)
+      .sort((a, b) => getConfigWastedQps(b) - getConfigWastedQps(a));
     for (const config of underperforming.slice(0, 2)) {
+      const configWastedQps = getConfigWastedQps(config);
+      const configDailyWaste = Math.max(Number(config.reached) - Number(config.impressions), 0) / Math.max(days, 1);
       recommendations.push({
         id: `config-underperforming-${config.billing_id}`,
         type: 'config_underperforming',
@@ -301,6 +339,11 @@ export function RecommendedOptimizationsPanel({
           .replace('{avgWinRate}', String(avgWinRate.toFixed(1))),
         reasoning:
           t.pretargeting.recommendationsUnderperformingReasoning,
+        wasted_qps: configWastedQps,
+        estimated_savings: {
+          qps_per_day: configDailyWaste,
+          wasted_qps: configWastedQps,
+        },
         data: {
           billing_id: config.billing_id,
           config_name: config.name ?? undefined,
@@ -313,27 +356,38 @@ export function RecommendedOptimizationsPanel({
 
   // Opportunity recommendations (sizes with high traffic we could serve)
   if (sizeCoverage?.gaps) {
-    const opportunities = sizeCoverage.gaps.filter(
-      (g: SizeGap) =>
-        g.recommendation === 'CONSIDER_ADDING_CREATIVE' && (g.daily_estimate || g.queries_received / Math.max(days, 1)) > 5000
-    );
+    const opportunities = sizeCoverage.gaps
+      .filter(
+        (g: SizeGap) =>
+          g.recommendation === 'CONSIDER_ADDING_CREATIVE' && (g.daily_estimate || g.queries_received / Math.max(days, 1)) > 5000
+      )
+      .sort(
+        (a, b) =>
+          (b.daily_estimate || b.queries_received / Math.max(days, 1)) -
+          (a.daily_estimate || a.queries_received / Math.max(days, 1))
+      );
     if (opportunities.length > 0) {
       const topOpp = opportunities[0];
-      const dailyQps = topOpp.daily_estimate || topOpp.queries_received / Math.max(days, 1);
+      const dailyQueries = topOpp.daily_estimate || topOpp.queries_received / Math.max(days, 1);
+      const oppWastedQps = Math.round((dailyQueries / 86400) * 1000) / 1000;
       recommendations.push({
         id: 'opportunity-size-1',
         type: 'opportunity',
         title: t.pretargeting.recommendationsOpportunityTitle
           .replace('{size}', topOpp.size)
-          .replace('{qps}', formatNumber(dailyQps)),
+          .replace('{qps}', formatQps(oppWastedQps)),
         description: t.pretargeting.recommendationsOpportunityDescription,
         reasoning: t.pretargeting.recommendationsOpportunityReasoning,
+        wasted_qps: oppWastedQps,
         data: {
           sizes: [topOpp.size],
         },
       });
     }
   }
+
+  // Rank all recommendations by highest wasted_qps DESC
+  recommendations.sort((a, b) => (b.wasted_qps ?? 0) - (a.wasted_qps ?? 0));
 
   const handleDismiss = (id: string) => {
     setDismissedIds((prev) => new Set([...prev, id]));

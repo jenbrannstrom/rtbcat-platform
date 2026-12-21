@@ -5,11 +5,25 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from api.dependencies import get_store, require_billing_id_admin, get_current_user, require_seat_admin_or_sudo
+from api.dependencies import (
+    get_admin_buyer_ids,
+    get_current_user,
+    get_store,
+    require_billing_id_admin,
+    require_seat_admin_or_sudo,
+    resolve_buyer_id,
+)
 from services.auth_service import User
 from services.snapshots_service import SnapshotsService
 
-from .models import ComparisonCreate, ComparisonResponse, SnapshotCreate, SnapshotResponse
+from .models import (
+    AutoCompleteComparisonsResponse,
+    ComparisonCreate,
+    ComparisonResponse,
+    ComparisonSummaryResponse,
+    SnapshotCreate,
+    SnapshotResponse,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +160,50 @@ async def list_comparisons(
 
 
 # =============================================================================
+
+@router.get("/settings/pretargeting/comparisons/summary", response_model=ComparisonSummaryResponse)
+async def get_comparisons_summary(
+    buyer_id: Optional[str] = Query(None, description="Buyer/seat ID to scope ROI summary"),
+    days: int = Query(30, ge=1, le=365, description="Lookback window in days for completed comparisons"),
+    user: User = Depends(get_current_user),
+    store=Depends(get_store),
+) -> ComparisonSummaryResponse:
+    """Return seat-level QPS Reclaimed ROI summary across pretargeting comparisons."""
+    try:
+        resolved_buyer_id = await resolve_buyer_id(buyer_id, store=store, user=user)
+        snapshot_service = SnapshotsService()
+        summary = await snapshot_service.get_reclaimed_qps_summary(
+            buyer_id=resolved_buyer_id,
+            days=days,
+        )
+        return ComparisonSummaryResponse(**summary)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to compute comparisons summary: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to compute comparisons summary: {str(e)}")
+
+
+@router.post("/settings/pretargeting/comparisons/auto-complete", response_model=AutoCompleteComparisonsResponse)
+async def auto_complete_comparisons(
+    min_age_days: int = Query(7, ge=1, le=90, description="Minimum age in days before auto-completing"),
+    user: User = Depends(require_seat_admin_or_sudo),
+) -> AutoCompleteComparisonsResponse:
+    """Auto-complete due in-progress comparisons scoped to the caller's administered seats."""
+    try:
+        allowed_buyer_ids = await get_admin_buyer_ids(user)
+        snapshot_service = SnapshotsService()
+        result = await snapshot_service.auto_complete_due_comparisons(
+            min_age_days=min_age_days,
+            allowed_buyer_ids=allowed_buyer_ids,
+        )
+        return AutoCompleteComparisonsResponse(**result)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to auto-complete comparisons: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to auto-complete comparisons: {str(e)}")
+
 
 @router.post("/settings/pretargeting/comparisons/{comparison_id}/complete", response_model=ComparisonResponse)
 async def complete_comparison(

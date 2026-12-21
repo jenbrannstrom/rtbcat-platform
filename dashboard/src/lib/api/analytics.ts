@@ -363,6 +363,8 @@ export interface PublisherPerformance extends DeliveryRates {
   bids?: number;
   auctions_won?: number;
   impressions: number;
+  wasted_queries?: number;
+  wasted_qps?: number;
   spend_usd?: number;
   pretargeting_filter_rate?: number;
   win_rate: number;
@@ -377,6 +379,8 @@ export interface GeoPerformance extends DeliveryRates {
   bids_in_auction?: number;
   auctions_won?: number;
   impressions?: number;
+  wasted_queries?: number;
+  wasted_qps?: number;
   win_rate: number;
   auction_participation_rate?: number;
   creative_count?: number;
@@ -414,6 +418,15 @@ export interface ConfigPerformanceItem {
   impressions: number;
   win_rate_pct: number;
   waste_pct: number;
+  wasted_queries?: number;
+  avg_qps?: number;
+  wasted_qps?: number;
+  maximum_qps?: number | null;
+  cap_utilization_pct?: number | null;
+  no_bid_queries?: number | null;
+  filtered_bids?: number | null;
+  auction_losses?: number | null;
+  render_losses?: number | null;
 }
 
 export interface ConfigPerformanceResponse {
@@ -677,8 +690,10 @@ export interface PretargetingRecommendation {
   reasoning?: string;
   estimated_savings?: {
     qps_per_day: number;
+    wasted_qps?: number;
     usd_per_month?: number;
   };
+  wasted_qps?: number;
   data?: {
     sizes?: string[];
     geos?: string[];

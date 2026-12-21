@@ -33,6 +33,7 @@ export * from "./seats";
 export * from "./admin";
 export * from "./integrations";
 export * from "./analytics";
+export * from "./bid-filtering";
 export * from "./snapshots";
 export * from "./settings";
 export * from "./uploads";

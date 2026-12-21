@@ -106,6 +106,8 @@ async def test_breakdown_service_forwards_sort_params_to_repo() -> None:
     assert recorded == [("197950773023", "spend", "desc")]
     assert payload["breakdown"][0]["name"] == "3107"
     assert payload["breakdown"][0]["spend_usd"] == 9500.0
+    assert payload["breakdown"][0]["wasted_queries"] == 600
+    assert payload["breakdown"][0]["wasted_qps"] == round(600 / (7 * 86400), 3)
 
 
 @pytest.mark.parametrize(
@@ -115,6 +117,16 @@ async def test_breakdown_service_forwards_sort_params_to_repo() -> None:
         ("spend", "desc", "COALESCE(SUM(spend_micros), 0) DESC"),
         ("impressions", "asc", "COALESCE(SUM(impressions), 0) ASC"),
         ("win_rate", "desc", "CASE WHEN COALESCE(SUM(reached_queries), 0) > 0"),
+        (
+            "wasted_qps",
+            "desc",
+            "GREATEST(COALESCE(SUM(reached_queries), 0) - COALESCE(SUM(impressions), 0), 0) DESC",
+        ),
+        (
+            "wasted_qps",
+            "asc",
+            "GREATEST(COALESCE(SUM(reached_queries), 0) - COALESCE(SUM(impressions), 0), 0) ASC",
+        ),
         ("name", "asc", "creative_size ASC"),
         ("invalid_col", "desc", "COALESCE(SUM(reached_queries), 0) DESC"),
     ],

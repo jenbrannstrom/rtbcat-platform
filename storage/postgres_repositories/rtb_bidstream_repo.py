@@ -150,6 +150,20 @@ class RtbBidstreamRepository:
             tuple(params),
         )
 
+    async def get_publisher_coverage(self, days: int, buyer_id: Optional[str]):
+        """Use the same calendar window as the publisher list, independent of pagination."""
+        if not await self.table_exists("config_publisher_coverage_daily"):
+            return None
+        scope = " AND buyer_account_id = %s" if buyer_id else ""
+        return await pg_query_one(
+            f"""
+            SELECT SUM(total) AS total, SUM(attributed) AS attributed,
+                   COUNT(DISTINCT metric_date) AS days_with_data
+            FROM config_publisher_coverage_daily
+            WHERE metric_date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE{scope}
+            """, (days, buyer_id) if buyer_id else (days,),
+        )
+
     async def get_publisher_count(
         self,
         days: int,
@@ -449,6 +463,8 @@ class RtbBidstreamRepository:
                 f"ELSE 0 END"
             )
             return f"{win_rate_expr} {direction}, {reached_expr} DESC, {name_expr} ASC"
+        if sort_by == "wasted_qps":
+            return f"GREATEST({reached_expr} - {impressions_expr}, 0) {direction}, {reached_expr} DESC, {name_expr} ASC"
         if sort_by == "name":
             return f"{name_expr} {direction}, {reached_expr} DESC"
         return f"{reached_expr} {direction}, {spend_expr} DESC, {name_expr} ASC"
@@ -626,6 +642,101 @@ class RtbBidstreamRepository:
             """,
             tuple(fallback_params),
         )
+
+    async def get_config_total_reached(
+        self,
+        billing_id: str,
+        days: int,
+        buyer_account_id: Optional[str] = None,
+    ) -> int:
+        """Get total reached queries for a config from home_config_daily / pretarg_daily."""
+        source_table = None
+        for candidate in ("home_config_daily", "pretarg_daily"):
+            if await self.table_exists(candidate):
+                source_table = candidate
+                break
+        if not source_table:
+            return 0
+
+        where = [
+            "billing_id = %s",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
+        ]
+        params: list[Any] = [billing_id, days]
+        if buyer_account_id:
+            where.append("buyer_account_id = %s")
+            params.append(buyer_account_id)
+
+        row = await pg_query_one(
+            f"""
+            SELECT COALESCE(SUM(reached_queries), 0) AS total_reached
+            FROM {source_table}
+            WHERE {" AND ".join(where)}
+            """,
+            tuple(params),
+        )
+        return int((row or {}).get("total_reached") or 0)
+
+    async def get_config_publisher_attributed_reached(
+        self,
+        billing_id: str,
+        days: int,
+        buyer_account_id: Optional[str] = None,
+    ) -> int:
+        """Get total publisher-attributed reached queries across ALL publisher rows for a config."""
+        if await self.table_exists("fact_delivery_daily"):
+            primary_where = [
+                "billing_id = %s",
+                "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
+                "publisher_id != ''",
+                "data_scope = 'billing'",
+            ]
+            primary_params: list[Any] = [billing_id, days]
+            if buyer_account_id:
+                primary_where.append("buyer_account_id = %s")
+                primary_params.append(buyer_account_id)
+
+            row = await pg_query_one(
+                f"""
+                SELECT
+                    COUNT(*) AS row_count,
+                    COALESCE(SUM(reached_queries), 0) AS total_reached
+                FROM fact_delivery_daily
+                WHERE {" AND ".join(primary_where)}
+                """,
+                tuple(primary_params),
+            )
+            if row and int(row.get("row_count") or 0) > 0:
+                return int(row.get("total_reached") or 0)
+
+        fallback_table = None
+        for candidate in ("pretarg_publisher_daily", "config_publisher_daily"):
+            if await self.table_exists(candidate):
+                fallback_table = candidate
+                break
+        if not fallback_table:
+            return 0
+
+        fallback_where = [
+            "billing_id = %s",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
+            "publisher_id IS NOT NULL",
+            "publisher_id != ''",
+        ]
+        fallback_params: list[Any] = [billing_id, days]
+        if buyer_account_id:
+            fallback_where.append("buyer_account_id = %s")
+            fallback_params.append(buyer_account_id)
+
+        row = await pg_query_one(
+            f"""
+            SELECT COALESCE(SUM(reached_queries), 0) AS total_reached
+            FROM {fallback_table}
+            WHERE {" AND ".join(fallback_where)}
+            """,
+            tuple(fallback_params),
+        )
+        return int((row or {}).get("total_reached") or 0)
 
     async def get_config_breakdown_creative(
         self,

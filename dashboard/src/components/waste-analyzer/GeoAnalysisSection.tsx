@@ -14,19 +14,30 @@ import { formatNumber } from "./FunnelCard";
 interface GeoAnalysisSectionProps {
   geos: GeoPerformance[];
   seatName?: string;
+  days?: number;
+}
+
+function getGeoWastedQps(geo: GeoPerformance, days: number): number {
+  const precomputed = (geo as { wasted_qps?: unknown }).wasted_qps;
+  if (precomputed !== undefined && precomputed !== null && Number.isFinite(Number(precomputed))) {
+    return Math.max(0, Number(precomputed));
+  }
+  const reached = asNumber(geo.reached_queries);
+  const impressions = asNumber(geo.impressions);
+  return Math.max(0, reached - impressions) / (Math.max(days, 1) * 86400);
 }
 
 /**
  * Geographic Analysis Section - Using RTB Funnel Geo Data.
  * Shows win rates by country and identifies optimization opportunities.
  */
-export function GeoAnalysisSection({ geos, seatName }: GeoAnalysisSectionProps) {
+export function GeoAnalysisSection({ geos, seatName, days = 7 }: GeoAnalysisSectionProps) {
   const { selectedBuyerId } = useAccount();
   const { t } = useTranslation();
   const importHref = toBuyerScopedPath("/import", selectedBuyerId);
-  type SortColumn = "country" | "reached" | "bids" | "wins" | "win_rate";
+  type SortColumn = "country" | "reached" | "wasted_qps" | "bids" | "wins" | "win_rate";
   type SortDirection = "asc" | "desc";
-  const [sortColumn, setSortColumn] = useState<SortColumn>("wins");
+  const [sortColumn, setSortColumn] = useState<SortColumn>("wasted_qps");
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
 
   const hasGeoData = geos && geos.length > 0;
@@ -118,6 +129,10 @@ export function GeoAnalysisSection({ geos, seatName }: GeoAnalysisSectionProps) 
         aVal = asNumber(a.reached_queries);
         bVal = asNumber(b.reached_queries);
         break;
+      case "wasted_qps":
+        aVal = getGeoWastedQps(a, days);
+        bVal = getGeoWastedQps(b, days);
+        break;
       case "bids":
         aVal = asNumber(a.bids);
         bVal = asNumber(b.bids);
@@ -189,6 +204,11 @@ export function GeoAnalysisSection({ geos, seatName }: GeoAnalysisSectionProps) 
                 </button>
               </th>
               <th className="text-right py-2 font-medium text-gray-600">
+                <button onClick={() => handleSort("wasted_qps")} className="inline-flex items-center gap-1 hover:text-gray-900">
+                  {t.wasteAnalysis.wastedQps} {getSortIcon("wasted_qps")}
+                </button>
+              </th>
+              <th className="text-right py-2 font-medium text-gray-600">
                 <button onClick={() => handleSort("bids")} className="inline-flex items-center gap-1 hover:text-gray-900">
                   {t.wasteAnalysis.bids} {getSortIcon("bids")}
                 </button>
@@ -210,6 +230,7 @@ export function GeoAnalysisSection({ geos, seatName }: GeoAnalysisSectionProps) 
           <tbody>
             {displayGeos.map((geo) => {
               const wins = asNumber(geo.auctions_won ?? geo.impressions);
+              const wastedQps = getGeoWastedQps(geo, days);
               const safeWinRate = Math.min(100, Math.max(0, asNumber(geo.auction_win_rate_pct)));
               return (
               <tr key={geo.country} className="border-b border-gray-100 last:border-0">
@@ -219,6 +240,9 @@ export function GeoAnalysisSection({ geos, seatName }: GeoAnalysisSectionProps) 
                   </span>
                 </td>
                 <td className="py-2 text-right text-blue-600">{formatNumber(asNumber(geo.reached_queries))}</td>
+                <td className={cn("py-2 text-right tabular-nums", wastedQps > 0 ? "text-red-700 font-medium" : "text-gray-500")}>
+                  {wastedQps.toFixed(3)}
+                </td>
                 <td className="py-2 text-right text-gray-900">{formatNumber(asNumber(geo.bids))}</td>
                 <td className="py-2 text-right text-green-600">{formatNumber(wins)}</td>
                 <td className={cn(

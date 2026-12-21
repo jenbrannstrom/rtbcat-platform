@@ -50,6 +50,28 @@ export interface SnapshotComparison {
   conclusion: string | null;
   created_at: string;
   completed_at: string | null;
+  buyer_account_id?: string | null;
+  auto_created?: boolean;
+  changes_summary?: string | null;
+}
+
+export interface ComparisonSummary {
+  buyer_id: string | null;
+  days: number;
+  completed_count: number;
+  in_progress_count: number;
+  total_qps_reclaimed: number;
+  wasted_qps_reclaimed: number;
+  net_qps_delta: number;
+  total_reached_queries_delta: number;
+  avg_waste_rate_delta_pct: number | null;
+  recent_completed: SnapshotComparison[];
+}
+
+export interface AutoCompleteComparisonsResult {
+  checked: number;
+  completed: number;
+  skipped: number;
 }
 
 export async function createSnapshot(params: {
@@ -133,4 +155,31 @@ export async function getComparisons(params?: {
 
 export function completeComparison(id: number) {
   return fetchApi<SnapshotComparison>(`/settings/pretargeting/comparisons/${id}/complete`, { method: "POST" });
+}
+
+export async function getComparisonSummary(params?: {
+  buyer_id?: string | null;
+  days?: number;
+}): Promise<ComparisonSummary> {
+  const searchParams = new URLSearchParams();
+  if (params?.buyer_id) searchParams.set("buyer_id", params.buyer_id);
+  if (params?.days) searchParams.set("days", String(params.days));
+
+  const query = searchParams.toString();
+  return fetchApi<ComparisonSummary>(
+    `/settings/pretargeting/comparisons/summary${query ? `?${query}` : ""}`
+  );
+}
+
+export async function autoCompleteComparisons(params?: {
+  min_age_days?: number;
+}): Promise<AutoCompleteComparisonsResult> {
+  const searchParams = new URLSearchParams();
+  if (params?.min_age_days) searchParams.set("min_age_days", String(params.min_age_days));
+
+  const query = searchParams.toString();
+  return fetchApi<AutoCompleteComparisonsResult>(
+    `/settings/pretargeting/comparisons/auto-complete${query ? `?${query}` : ""}`,
+    { method: "POST" }
+  );
 }

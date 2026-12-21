@@ -4,6 +4,7 @@ const value: PartialTranslations['qpsNav'] = {
   publisher: 'Pub QPS',
   geo: 'Geo QPS',
   size: 'Size QPS',
+  bidFiltering: 'Biedingsfiltering',
 };
 
 export default value;

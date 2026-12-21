@@ -14,6 +14,7 @@
 import type { LucideIcon } from "lucide-react";
 import {
   ClipboardCheck,
+  Filter,
   Gauge,
   History,
   Image,
@@ -115,6 +116,7 @@ const OPTIMIZE_ITEMS: NavItem[] = [
   leaf("publisherQps", "qpsNav.publisher", "/qps/publisher", Newspaper),
   leaf("geoQps", "qpsNav.geo", "/qps/geo", Map),
   leaf("sizeQps", "qpsNav.size", "/qps/size", Ruler),
+  leaf("bidFilteringQps", "qpsNav.bidFiltering", "/qps/bid-filtering", Filter),
   leaf("pretargetingHistory", "navigation.pretargetingHistory", "/history", History),
 ];
 
