@@ -261,7 +261,7 @@ async def refresh_home_summaries(
               AND buyer_account_id IS NOT NULL
               AND buyer_account_id != ''
               AND billing_id IS NOT NULL
-              AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown'){buyer_clause}
+              AND TRIM(billing_id) != ''{buyer_clause}
             GROUP BY metric_date, buyer_account_id, billing_id
         """,
         params=[

@@ -217,8 +217,8 @@ class HomeAnalyticsRepository:
                 total_bids_in_auction,
                 total_auctions_won,
                 SUM(total_reached) OVER () AS overall_total_reached,
-                SUM(total_impressions) OVER () AS overall_total_impressions
-                , settings.*
+                SUM(total_impressions) OVER () AS overall_total_impressions,
+                settings.*
             FROM grouped
             LEFT JOIN LATERAL (
                 SELECT COALESCE(user_name, display_name) AS config_name, included_formats,

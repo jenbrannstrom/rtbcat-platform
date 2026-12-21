@@ -42,7 +42,7 @@ def db():
                     bidder_id text, creative_size text, creative_format text,
                     country text, publisher_id text, publisher_name text, app_id text,
                     reached_queries bigint, impressions bigint, clicks bigint,
-                    spend_micros bigint, row_hash text,
+                    spend_micros bigint, source_report text, row_hash text,
                     PRIMARY KEY (metric_date, id), UNIQUE (metric_date, row_hash)
                 ) PARTITION BY RANGE (metric_date);
                 CREATE TABLE rtb_daily_jan PARTITION OF rtb_daily

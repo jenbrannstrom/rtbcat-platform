@@ -251,6 +251,7 @@ def _refresh_canonical_reconciliation(
         FROM rtb_daily
         WHERE metric_date = ANY(%s::date[])
           AND billing_id IS NOT NULL AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
+          AND COALESCE(source_report, 'performance_detail') = 'performance_detail'
           AND buyer_account_id IS NOT NULL AND buyer_account_id != ''
           AND country IS NOT NULL AND country != ''{buyer_filter}
         GROUP BY metric_date, buyer_account_id, billing_id, country
@@ -284,6 +285,7 @@ def _refresh_canonical_reconciliation(
         FROM rtb_daily
         WHERE metric_date = ANY(%s::date[])
           AND billing_id IS NOT NULL AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
+          AND COALESCE(source_report, 'performance_detail') = 'performance_detail'
           AND buyer_account_id IS NOT NULL AND buyer_account_id != ''
           AND publisher_id IS NOT NULL AND publisher_id != ''{buyer_filter}
         GROUP BY metric_date, buyer_account_id, billing_id, publisher_id
@@ -462,9 +464,7 @@ async def refresh_config_breakdowns(
             FROM {daily_src}
             WHERE metric_date IN UNNEST(@dates)
               AND report_type = 'performance_detail'
-              AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
-              AND billing_id IS NOT NULL
-              AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
+              AND LOWER(TRIM(COALESCE(billing_id, ''))) NOT IN ('', 'unknown')
               AND buyer_account_id IS NOT NULL
               AND buyer_account_id != ''
               AND creative_size IS NOT NULL
@@ -494,9 +494,7 @@ async def refresh_config_breakdowns(
             FROM {daily_src}
             WHERE metric_date IN UNNEST(@dates)
               AND report_type = 'performance_detail'
-              AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
-              AND billing_id IS NOT NULL
-              AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
+              AND LOWER(TRIM(COALESCE(billing_id, ''))) NOT IN ('', 'unknown')
               AND buyer_account_id IS NOT NULL
               AND buyer_account_id != ''
               AND country IS NOT NULL
@@ -527,9 +525,7 @@ async def refresh_config_breakdowns(
             FROM {daily_src}
             WHERE metric_date IN UNNEST(@dates)
               AND report_type = 'performance_detail'
-              AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
-              AND billing_id IS NOT NULL
-              AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
+              AND LOWER(TRIM(COALESCE(billing_id, ''))) NOT IN ('', 'unknown')
               AND buyer_account_id IS NOT NULL
               AND buyer_account_id != ''
               AND publisher_id IS NOT NULL
@@ -560,9 +556,7 @@ async def refresh_config_breakdowns(
             FROM {daily_src}
             WHERE metric_date IN UNNEST(@dates)
               AND report_type = 'performance_detail'
-              AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
-              AND billing_id IS NOT NULL
-              AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
+              AND LOWER(TRIM(COALESCE(billing_id, ''))) NOT IN ('', 'unknown')
               AND buyer_account_id IS NOT NULL
               AND buyer_account_id != ''
               AND creative_id IS NOT NULL
@@ -692,6 +686,7 @@ async def refresh_config_breakdowns(
             FROM rtb_daily
             WHERE metric_date = ANY(%s::date[])
               AND billing_id IS NOT NULL AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
+              AND COALESCE(source_report, 'performance_detail') = 'performance_detail'
               AND publisher_id IS NOT NULL AND publisher_id != ''
               AND buyer_account_id IS NOT NULL AND buyer_account_id != ''{fallback_buyer}
             GROUP BY metric_date, buyer_account_id, billing_id, publisher_id
@@ -740,6 +735,7 @@ async def refresh_config_breakdowns(
             FROM rtb_daily
             WHERE metric_date = ANY(%s::date[])
               AND billing_id IS NOT NULL AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
+              AND COALESCE(source_report, 'performance_detail') = 'performance_detail'
               AND buyer_account_id IS NOT NULL AND buyer_account_id != ''
               AND creative_id IS NOT NULL AND creative_id != ''{fallback_buyer}
             GROUP BY metric_date, buyer_account_id, billing_id, creative_id

@@ -20,6 +20,7 @@ router = APIRouter(tags=["RTB Settings"])
 async def create_pretargeting_snapshot(
     request: SnapshotCreate,
     _user: User = Depends(require_seat_admin_or_sudo),
+    store=Depends(get_store),
 ) -> SnapshotResponse:
     """
     Create a snapshot of a pretargeting config's current state and performance.
@@ -32,6 +33,7 @@ async def create_pretargeting_snapshot(
     Use this before making changes to track the "before" state.
     """
     try:
+        await require_billing_id_admin(request.billing_id, store=store, user=_user)
         snapshot_service = SnapshotsService()
         row = await snapshot_service.create_snapshot(
             billing_id=request.billing_id,
@@ -81,6 +83,7 @@ async def list_pretargeting_snapshots(
 async def create_comparison(
     request: ComparisonCreate,
     _user: User = Depends(require_seat_admin_or_sudo),
+    store=Depends(get_store),
 ) -> ComparisonResponse:
     """
     Start a new A/B comparison for a pretargeting config.
@@ -90,6 +93,7 @@ async def create_comparison(
     compute deltas from the matching post-change window.
     """
     try:
+        await require_billing_id_admin(request.billing_id, store=store, user=_user)
         snapshot_service = SnapshotsService()
         row = await snapshot_service.create_comparison(
             billing_id=request.billing_id,

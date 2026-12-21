@@ -320,7 +320,6 @@ def detect_best_report_type(mapping: MappingResult) -> Tuple[str, str, List[str]
     has_day = mapping.has_field("day")
     has_country = mapping.has_field("country")
     has_creative_id = mapping.has_field("creative_id")
-    has_billing_id = mapping.has_field("billing_id")
     has_bid_requests = mapping.has_field("bid_requests")
     has_bids_in_auction = mapping.has_field("bids_in_auction")
     has_filtering_reason = mapping.has_field("filtering_reason")
@@ -389,7 +388,7 @@ def detect_best_report_type(mapping: MappingResult) -> Tuple[str, str, List[str]
 def get_default_value(db_field: str) -> Optional[str]:
     """Get a sensible default value for a missing field."""
     defaults = {
-        "billing_id": "unknown",
+        "billing_id": "",
         "creative_size": "unknown",
         "creative_format": "unknown",
         "publisher_name": "",

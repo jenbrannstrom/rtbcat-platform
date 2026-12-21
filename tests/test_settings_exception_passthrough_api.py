@@ -95,6 +95,7 @@ def test_changes_create_pending_change_preserves_not_found_http_exception(
     app = FastAPI()
     app.include_router(changes_router.router, prefix="/api")
     app.dependency_overrides[changes_router.require_seat_admin_or_sudo] = _allow_seat_admin()
+    app.dependency_overrides[changes_router.get_store] = lambda: None
     monkeypatch.setattr(changes_router, "ChangesService", _StubChangesService)
     monkeypatch.setattr(changes_router, "PretargetingService", _StubPretargetingService)
 

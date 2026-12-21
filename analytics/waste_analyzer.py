@@ -23,7 +23,7 @@ from analytics.cost_estimator import (
     DEFAULT_REQUEST_COST_PER_1000,
     resolve_request_cost_per_1000,
 )
-from analytics.waste_models import SizeCoverage, SizeGap, TrafficRecord, WasteReport, ProblemFormat
+from analytics.waste_models import SizeCoverage, SizeGap, WasteReport, ProblemFormat
 from storage.serving_database import db_query
 from utils.size_normalization import (
     IAB_STANDARD_SIZES,

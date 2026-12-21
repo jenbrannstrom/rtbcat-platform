@@ -7,7 +7,7 @@ from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from api.dependencies import get_current_user, require_seat_admin_or_sudo
+from api.dependencies import get_current_user, require_seat_admin_or_sudo, require_billing_id_admin, get_store
 from services.auth_service import User
 from services.changes_service import ChangesService
 from services.pretargeting_service import PretargetingService
@@ -67,6 +67,7 @@ def _parse_json_field(value: Any) -> Any:
 async def create_pending_change(
     request: PendingChangeCreate,
     _user: User = Depends(require_seat_admin_or_sudo),
+    store=Depends(get_store),
 ) -> PendingChangeResponse:
     """
     Create a pending change to a pretargeting configuration.
@@ -124,6 +125,7 @@ async def create_pending_change(
                 detail=f"Pretargeting config not found for ID (billing_id): {request.billing_id}"
             )
 
+        await require_billing_id_admin(request.billing_id, store=store, user=_user)
         config_id = config["config_id"]
         bidder_id = config.get("bidder_id")
 
@@ -166,7 +168,7 @@ async def create_pending_change(
             value=request.value,
             reason=request.reason,
             estimated_qps_impact=request.estimated_qps_impact,
-            created_by="ui",
+            created_by=str(_user.id),
         )
 
         if bidder_id:
@@ -177,7 +179,7 @@ async def create_pending_change(
                 field_changed=request.field_name,
                 old_value=None,
                 new_value=f"{request.change_type}:{request.value}",
-                changed_by="ui",
+                changed_by=str(_user.id),
                 change_source="user",
             )
 

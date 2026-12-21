@@ -104,8 +104,8 @@ class SnapshotsService:
         if isinstance(raw_config, str):
             raw_config = json.loads(raw_config)
         publisher_targeting = raw_config.get("publisherTargeting") or {}
-        publisher_mode = publisher_targeting.get("targetingMode")
-        publisher_values = parse_list_payload(publisher_targeting.get("values"))
+        publisher_mode = publisher_targeting.get("targetingMode") or config.get("publisher_targeting_mode")
+        publisher_values = parse_list_payload(publisher_targeting.get("values", config.get("publisher_targeting_values")))
 
         config_data = {
             "included_formats": parse_list_payload(config.get("included_formats")),

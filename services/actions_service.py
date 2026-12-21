@@ -164,8 +164,10 @@ class ActionsService:
         dry_run: bool,
         actor: str = "system",
     ) -> dict[str, Any]:
+        # Never push a cached list that may include cancelled changes.
+        ChangesService.clear_list_pending_changes_cache()
         changes = await self._changes.list_pending_changes(
-            billing_id=billing_id, status="pending", limit=500
+            billing_id=billing_id, status="pending", limit=501
         )
         if not changes:
             return {
@@ -175,6 +177,9 @@ class ActionsService:
                 "changes_failed": 0,
                 "message": "No pending changes to apply",
             }
+
+        if len(changes) > 500:
+            raise ValueError("More than 500 pending changes. Split the batch before applying.")
 
         # Service returns newest-first; apply oldest-first for deterministic batches.
         changes = list(reversed(changes))
@@ -271,8 +276,8 @@ class ActionsService:
                 )
                 await self._pretargeting.update_state(billing_id, "DELETED")
                 raise ValueError(
-                    f"This pretargeting config is no longer available in Google. "
-                    f"Run Sync to refresh your settings."
+                    "This pretargeting config is no longer available in Google. "
+                    "Run Sync to refresh your settings."
                 ) from ex
             raise
         await self._pretargeting.update_state(billing_id, "SUSPENDED")
@@ -305,8 +310,8 @@ class ActionsService:
                 )
                 await self._pretargeting.update_state(billing_id, "DELETED")
                 raise ValueError(
-                    f"This pretargeting config is no longer available in Google. "
-                    f"Run Sync to refresh your settings."
+                    "This pretargeting config is no longer available in Google. "
+                    "Run Sync to refresh your settings."
                 ) from ex
             raise
         await self._pretargeting.update_state(billing_id, "ACTIVE")
@@ -374,7 +379,10 @@ class ActionsService:
         mode = current.get("publisher_targeting_mode") or publisher.get("targetingMode")
         values = current.get("publisher_targeting_values") or publisher.get("values")
         restore_publishers = snapshot.get("publisher_targeting_mode") is not None or snapshot.get("publisher_targeting_values") is not None
-        if restore_publishers and mode != snapshot.get("publisher_targeting_mode"):
+        publisher_changed = restore_publishers and (
+            (mode or "EXCLUSIVE") != (snapshot.get("publisher_targeting_mode") or "EXCLUSIVE")
+        )
+        if publisher_changed:
             changes.append(f"publisher_targeting_mode: {mode} -> {snapshot.get('publisher_targeting_mode')}")
         fields = [("excluded_geos", current.get("excluded_geos"))]
         if restore_publishers:
@@ -382,10 +390,13 @@ class ActionsService:
         for key, live in fields:
             old, target = set(parse_list_payload(live)), set(parse_list_payload(snapshot.get(key)))
             if old != target:
+                if key == "publisher_targeting_values":
+                    publisher_changed = True
                 changes.append(f"{key}: {sorted(old)} -> {sorted(target)}")
         cap = current.get("maximum_qps", raw.get("maximumQps"))
         restore_cap = snapshot.get("qps_captured") or snapshot.get("maximum_qps") is not None
-        if restore_cap and str(cap) != str(snapshot.get("maximum_qps")):
+        cap_changed = restore_cap and str(cap) != str(snapshot.get("maximum_qps"))
+        if cap_changed:
             changes.append(f"maximum_qps: {cap} -> {snapshot.get('maximum_qps')}")
 
         if not changes:
@@ -408,41 +419,32 @@ class ActionsService:
 
         client, config_id, bidder_id = await self._get_pretargeting_client(billing_id)
 
-        snapshot_dims = []
-        for size_str in snapshot_sizes:
-            parts = size_str.split("x")
-            if len(parts) == 2:
-                snapshot_dims.append({"width": int(parts[0]), "height": int(parts[1])})
-
-        snapshot_publisher_mode = snapshot.get("publisher_targeting_mode")
-        snapshot_publisher_values = self._parse_json_list(snapshot.get("publisher_targeting_values"))
-
-        update_body = {
-            "includedCreativeDimensions": snapshot_dims,
-            "geoTargeting": {
-                "includedIds": list(snapshot_geos),
-                "excludedIds": self._parse_json_list(snapshot.get("excluded_geos")),
-            },
-            "includedFormats": list(snapshot_formats),
-        }
-        update_mask = ["includedCreativeDimensions", "geoTargeting", "includedFormats"]
-
-        if restore_cap:
+        # A field outside the preview must never be overwritten by a restore.
+        update_body: dict[str, Any] = {}
+        if current_sizes != snapshot_sizes:
+            dimensions = []
+            for size in sorted(snapshot_sizes):
+                width, height = map(int, size.split("x"))
+                dimensions.append({"width": width, "height": height})
+            update_body["includedCreativeDimensions"] = dimensions
+        excluded = parse_list_payload(snapshot.get("excluded_geos"))
+        if current_geos != snapshot_geos or set(excluded) != set(parse_list_payload(current.get("excluded_geos"))):
+            update_body["geoTargeting"] = {"includedIds": sorted(snapshot_geos), "excludedIds": excluded}
+        if current_formats != snapshot_formats:
+            update_body["includedFormats"] = sorted(snapshot_formats)
+        if cap_changed:
             update_body["maximumQps"] = snapshot.get("maximum_qps")
-            update_mask.append("maximumQps")
-
-        if restore_publishers:
+        if publisher_changed:
             update_body["publisherTargeting"] = {
-                "targetingMode": snapshot_publisher_mode or "EXCLUSIVE",
-                "values": snapshot_publisher_values,
+                "targetingMode": snapshot.get("publisher_targeting_mode") or "EXCLUSIVE",
+                "values": parse_list_payload(snapshot.get("publisher_targeting_values")),
             }
-            update_mask.append("publisherTargeting")
-
-        await client.patch_pretargeting_config(
-            config_id=config_id,
-            update_body=update_body,
-            update_mask=",".join(update_mask),
-        )
+        if update_body:
+            await client.patch_pretargeting_config(
+                config_id=config_id,
+                update_body=update_body,
+                update_mask=",".join(update_body),
+            )
 
         if snapshot.get("state") == "SUSPENDED" and current.get("state") == "ACTIVE":
             await client.suspend_pretargeting_config(config_id)
@@ -524,7 +526,8 @@ class ActionsService:
         current = {}
         if any(c["change_type"] != "set_maximum_qps" for c in changes):
             current = await client.get_pretargeting_config_by_id(config_id)
-            if not current or str(current.get("billingId", billing_id)) != billing_id:
+            if (not current or str(current.get("billingId")) != str(billing_id)
+                    or str(current.get("configId")) != str(config_id)):
                 raise ValueError("Cannot verify pretargeting config")
         body = {}
         for change in changes:

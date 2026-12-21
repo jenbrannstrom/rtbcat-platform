@@ -181,6 +181,7 @@ class QPSOptimizer:
                 END as win_rate_pct
             FROM rtb_daily
             WHERE metric_date BETWEEN date('now', ?) AND CURRENT_DATE
+              AND COALESCE(source_report, 'performance_detail') = 'performance_detail'
               AND creative_size IS NOT NULL
               {bidder_filter}
             GROUP BY creative_size, creative_format
@@ -224,6 +225,8 @@ class QPSOptimizer:
                 country,
                 SUM(bid_requests) as bid_requests,
                 SUM(inventory_matches) as inventory_matches,
+                SUM(impressions) as impressions,
+                SUM(bids_in_auction) as bids_in_auction,
                 SUM(reached_queries) as reached_queries,
                 SUM(bids) as bids,
                 SUM(auctions_won) as auctions_won,
@@ -250,6 +253,9 @@ class QPSOptimizer:
                 "country": row["country"],
                 "bid_requests": row["bid_requests"] or 0,
                 "inventory_matches": row["inventory_matches"] or 0,
+                "impressions": row["impressions"] or 0,
+                "bids_in_auction": row["bids_in_auction"] or 0,
+                **qps_rates(row["impressions"], row["reached_queries"], row["auctions_won"], row["bids_in_auction"]),
                 "reached_queries": row["reached_queries"] or 0,
                 "bids": row["bids"] or 0,
                 "auctions_won": row["auctions_won"] or 0,
@@ -408,7 +414,7 @@ class QPSOptimizer:
                 "viewable_impressions": row["viewable"] or 0,
                 "spend_usd": (row["spend_micros"] or 0) / 1_000_000,
                 "viewability_pct": round(row["viewability_pct"] or 0, 1),
-                "wasted_spend_estimate_usd": (row["spend_micros"] or 0) / 1_000_000 * (1 - (row["viewability_pct"] or 0) / 100),
+                "wasted_spend_estimate_usd": float(row["spend_micros"] or 0) / 1_000_000 * (1 - float(row["viewability_pct"] or 0) / 100),
             }
             for row in rows
         ]
@@ -448,6 +454,9 @@ class QPSOptimizer:
         # Calculate summary stats
         total_bid_requests = sum(p.get("bid_requests", 0) for p in pretargeting)
         total_auctions_won = sum(p.get("auctions_won", 0) for p in pretargeting)
+        total_reached = sum(p["reached_queries"] for p in pretargeting)
+        total_impressions = sum(p["impressions"] for p in pretargeting)
+        total_auction_bids = sum(p["bids_in_auction"] for p in pretargeting)
         overall_efficiency = _safe_rate(total_auctions_won, total_bid_requests)
 
         # Estimate waste
@@ -459,13 +468,13 @@ class QPSOptimizer:
 
         # Recommend blocking high-waste publishers
         for pub in publisher_waste[:5]:
-            if pub["waste_pct"] > 80 and pub["bid_requests"] > 10000:
+            if pub["waste_pct"] > 80 and pub["reached_queries"] > 10000:
                 recommendations.append({
                     "type": "block_publisher",
                     "publisher_id": pub["publisher_id"],
                     "publisher_name": pub["publisher_name"],
-                    "reason": f"Very high waste ({pub['waste_pct']:.0f}%) with {pub['bid_requests']:,} bid requests",
-                    "impact_pct": round(pub["bid_requests"] / max(total_bid_requests, 1) * 100, 1),
+                    "reason": f"Very high waste ({pub['waste_pct']:.0f}%) with {pub['reached_queries']:,} reached queries",
+                    "impact_pct": round(_safe_rate(pub["reached_queries"], total_reached), 1),
                 })
 
         # Recommend new creative sizes for gaps
@@ -507,8 +516,8 @@ class QPSOptimizer:
             worst = platform_efficiency["worst_platform"]
             platforms = {p["platform"]: p for p in platform_efficiency.get("platforms", [])}
             if best in platforms and worst in platforms:
-                best_rate = platforms[best]["win_rate_pct"]
-                worst_rate = platforms[worst]["win_rate_pct"]
+                best_rate = platforms[best]["delivery_win_rate_pct"]
+                worst_rate = platforms[worst]["delivery_win_rate_pct"]
                 if best_rate > worst_rate * 1.5:  # 50% better
                     recommendations.append({
                         "type": "adjust_platform_bids",
@@ -524,6 +533,9 @@ class QPSOptimizer:
             "summary": {
                 "total_bid_requests": total_bid_requests,
                 "total_auctions_won": total_auctions_won,
+                "total_reached_queries": total_reached,
+                "total_impressions": total_impressions,
+                **qps_rates(total_impressions, total_reached, total_auctions_won, total_auction_bids),
                 "overall_efficiency_pct": round(overall_efficiency, 1),
                 "wasted_bid_requests": wasted_bid_requests,
                 "estimated_waste_usd": round(estimated_waste_usd, 2),
