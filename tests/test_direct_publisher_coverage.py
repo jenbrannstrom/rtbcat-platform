@@ -38,3 +38,16 @@ async def test_coverage_scoped_before_pagination(monkeypatch):
     monkeypatch.setattr(rtb_bidstream_repo, "pg_query_one", query)
     result = await rtb_bidstream_repo.RtbBidstreamRepository().get_publisher_coverage(7, "a")
     assert publisher_coverage(result)["unattributed"] == 5
+
+
+def test_impression_only_domain_report_does_not_displace_quality():
+    from importers.flexible_mapper import canonical_source_report, map_columns
+    from services.precompute_utils import winning_batch_source
+
+    fields = ["#Billing ID", "Creative ID", "Day", "Publisher ID", "Publisher domain", "Impressions"]
+    assert canonical_source_report(map_columns(fields), "performance_detail") == "domains"
+    assert canonical_source_report(map_columns(fields + ["Reached queries"]), "performance_detail") == "performance_detail"
+    daily = winning_batch_source("daily", daily=True)
+    assert daily.index("publisher_domain") < daily.index("QUALIFY RANK()")
+    assert "metric_date, import_batch_id" in daily
+    assert "publisher_domain" not in winning_batch_source("bidstream")

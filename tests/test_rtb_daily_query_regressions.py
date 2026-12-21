@@ -40,7 +40,7 @@ def db():
                     id bigserial, metric_date date NOT NULL, hour integer DEFAULT 0,
                     creative_id text, billing_id text, buyer_account_id text,
                     bidder_id text, creative_size text, creative_format text,
-                    country text, publisher_id text, publisher_name text, app_id text,
+                    country text, publisher_id text, publisher_name text, publisher_domain text, app_id text,
                     reached_queries bigint, impressions bigint, clicks bigint,
                     spend_micros bigint, source_report text, row_hash text,
                     PRIMARY KEY (metric_date, id), UNIQUE (metric_date, row_hash)

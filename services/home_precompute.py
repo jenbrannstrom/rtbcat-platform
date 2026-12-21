@@ -146,7 +146,7 @@ async def refresh_home_summaries(
     )
     dates_param = coerce_dates(date_list)
     buyer_clause = " AND buyer_account_id = @buyer_account_id" if buyer_account_id else ""
-    daily_src = winning_batch_source(rtb_daily_table, buyer_clause=buyer_clause, dates=True)
+    daily_src = winning_batch_source(rtb_daily_table, daily=True, buyer_clause=buyer_clause, dates=True)
     bidstream_src = preferred_bidstream(
         winning_batch_source(bidstream_table, buyer_clause=buyer_clause, dates=True)
     )

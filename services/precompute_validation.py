@@ -76,7 +76,7 @@ def _source_rows(start, end, buyer):
 
     def source(table):
         ref = build_table_ref(client, table_env=f"BIGQUERY_{table.upper()}_TABLE", default_table=table)
-        return winning_batch_source(ref, buyer_clause=clause)
+        return winning_batch_source(ref, buyer_clause=clause, daily=table == "rtb_daily")
 
     spend = "report_type = 'buyer_spend' AND TRIM(buyer_account_id) != ''"
     sizes = """report_type = 'performance_detail' AND buyer_account_id != ''

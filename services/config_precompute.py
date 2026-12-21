@@ -253,6 +253,8 @@ def _refresh_canonical_reconciliation(
         WHERE metric_date = ANY(%s::date[])
           AND billing_id IS NOT NULL AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
           AND COALESCE(source_report, 'performance_detail') = 'performance_detail'
+              AND (reached_queries IS NOT NULL OR spend_micros IS NOT NULL
+                   OR COALESCE(TRIM(publisher_domain), '') = '')
           AND buyer_account_id IS NOT NULL AND buyer_account_id != ''
           AND country IS NOT NULL AND country != ''{buyer_filter}
         GROUP BY metric_date, buyer_account_id, billing_id, country
@@ -287,6 +289,8 @@ def _refresh_canonical_reconciliation(
         WHERE metric_date = ANY(%s::date[])
           AND billing_id IS NOT NULL AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
           AND COALESCE(source_report, 'performance_detail') = 'performance_detail'
+              AND (reached_queries IS NOT NULL OR spend_micros IS NOT NULL
+                   OR COALESCE(TRIM(publisher_domain), '') = '')
           AND buyer_account_id IS NOT NULL AND buyer_account_id != ''
           AND publisher_id IS NOT NULL AND publisher_id != ''{buyer_filter}
         GROUP BY metric_date, buyer_account_id, billing_id, publisher_id
@@ -446,7 +450,7 @@ async def refresh_config_breakdowns(
     )
     dates_param = coerce_dates(date_list)
     buyer_clause = " AND buyer_account_id = @buyer_account_id" if buyer_account_id else ""
-    daily_src = winning_batch_source(rtb_daily_table, buyer_clause=buyer_clause, dates=True)
+    daily_src = winning_batch_source(rtb_daily_table, daily=True, buyer_clause=buyer_clause, dates=True)
 
     coverage = coverage_rows(
         client, date_list, buyer_account_id, table=rtb_daily_table, query_fn=run_query
@@ -692,6 +696,8 @@ async def refresh_config_breakdowns(
             WHERE metric_date = ANY(%s::date[])
               AND billing_id IS NOT NULL AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
               AND COALESCE(source_report, 'performance_detail') = 'performance_detail'
+              AND (reached_queries IS NOT NULL OR spend_micros IS NOT NULL
+                   OR COALESCE(TRIM(publisher_domain), '') = '')
               AND publisher_id IS NOT NULL AND publisher_id != ''
               AND buyer_account_id IS NOT NULL AND buyer_account_id != ''{fallback_buyer}
             GROUP BY metric_date, buyer_account_id, billing_id, publisher_id
@@ -741,6 +747,8 @@ async def refresh_config_breakdowns(
             WHERE metric_date = ANY(%s::date[])
               AND billing_id IS NOT NULL AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
               AND COALESCE(source_report, 'performance_detail') = 'performance_detail'
+              AND (reached_queries IS NOT NULL OR spend_micros IS NOT NULL
+                   OR COALESCE(TRIM(publisher_domain), '') = '')
               AND buyer_account_id IS NOT NULL AND buyer_account_id != ''
               AND creative_id IS NOT NULL AND creative_id != ''{fallback_buyer}
             GROUP BY metric_date, buyer_account_id, billing_id, creative_id
