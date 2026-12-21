@@ -1083,7 +1083,9 @@ export function ConfigBreakdownPanel({
                     {t.pretargeting.noPublisherBreakdownForConfig}
                   </p>
                   <p className="text-gray-500 text-xs mt-1">
-                    {data?.no_data_reason || t.pretargeting.publisherBreakdownMissingCsvOrPrecompute}
+                    {data?.attribution_coverage_pct != null
+                      ? `${data.attribution_coverage_pct}% directly attributed · ${data.unattributed_reached?.toLocaleString()} unattributed reached queries`
+                      : data?.no_data_reason || t.pretargeting.publisherBreakdownMissingCsvOrPrecompute}
                   </p>
                   <Link
                     href="/import"
@@ -1136,18 +1138,18 @@ export function ConfigBreakdownPanel({
             </div>
             {activeTab === 'publisher' && (
               <div className="mb-2 space-y-1.5">
-                {data?.attribution_coverage_pct != null && data.attribution_coverage_pct < 95 && (
+                {data?.attribution_coverage_pct != null && (
                   <div
                     className="flex items-center gap-2 px-2.5 py-1.5 bg-blue-50 border border-blue-200 rounded-sm text-xs text-blue-800"
                     data-testid="publisher-attribution-coverage-banner"
                   >
                     <AlertTriangle className="h-3.5 w-3.5 text-blue-600 shrink-0" />
                     <span>
-                      Showing <span className="font-semibold">{data.attribution_coverage_pct.toFixed(1)}%</span> of config reached queries with direct publisher attribution
+                      <span className="font-semibold">{data.attribution_coverage_pct.toFixed(2)}%</span> of config reached queries have direct publisher attribution
                       {data.config_total_reached != null && data.attributed_reached != null && (
                         <> ({formatNumber(data.attributed_reached)} of {formatNumber(data.config_total_reached)})</>
                       )}
-                      ; <span className="font-semibold">{(100 - data.attribution_coverage_pct).toFixed(1)}%</span> unattributed in source report.
+                      {" · "}<span className="font-semibold">{data.unattributed_reached?.toLocaleString()}</span> unattributed.
                     </span>
                   </div>
                 )}
