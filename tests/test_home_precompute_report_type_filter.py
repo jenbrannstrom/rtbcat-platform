@@ -72,6 +72,27 @@ async def test_refresh_home_summaries_filters_bidstream_queries_by_report_type(
     seat_sql, publisher_sql, geo_sql = captured_sql[:3]
     required_filter = "AND report_type = 'rtb_bidstream_publisher'"
 
-    assert required_filter in seat_sql
     assert required_filter in publisher_sql
-    assert required_filter in geo_sql
+    for sql in (seat_sql, geo_sql):
+        assert "IF(report_type = 'rtb_bidstream_publisher', 0, 1)" in sql
+        assert "rtb_bidstream_geo" in sql
+    for sql in captured_sql[:5]:
+        assert "QUALIFY RANK() OVER" in sql
+        assert "COALESCE(import_batch_id, '') DESC) = 1" in sql
+    for sql in captured_sql[3:5]:
+        assert "report_type = 'performance_detail'" in sql
+        assert "LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'" in sql
+
+
+def test_reimport_keeps_all_rows_from_latest_batch_only():
+    import sqlite3
+    from services.precompute_utils import winning_batch_source
+
+    # Run the generated window expression with SQLite's equivalent outer filter.
+    sql = winning_batch_source("events", dates=True)
+    rank = sql.split("QUALIFY ")[1].split(" = 1)")[0].replace("TIMESTAMP '", "'")
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE events(report_type, buyer_account_id, metric_date, created_at, import_batch_id, n)")
+    db.executemany("INSERT INTO events VALUES ('performance_detail','a',1,?,?,?)",
+                   [(1, 'old', 30), (2, 'new', 10), (2, 'new', 20)])
+    assert db.execute(f"SELECT SUM(n) FROM (SELECT n, {rank} AS r FROM events) WHERE r=1").fetchone() == (30,)

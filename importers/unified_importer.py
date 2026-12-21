@@ -591,11 +591,11 @@ def sync_performance_metrics_from_rtb_daily_batch(cursor, batch_id: str) -> None
                  COALESCE(NULLIF(environment, ''), '')
         ON CONFLICT (creative_id, metric_date, geography, device_type, placement)
         DO UPDATE SET
-            impressions = performance_metrics.impressions + EXCLUDED.impressions,
-            clicks = performance_metrics.clicks + EXCLUDED.clicks,
-            spend_micros = performance_metrics.spend_micros + EXCLUDED.spend_micros,
-            reached_queries = performance_metrics.reached_queries + EXCLUDED.reached_queries,
-            campaign_id = COALESCE(performance_metrics.campaign_id, EXCLUDED.campaign_id),
+            impressions = EXCLUDED.impressions,
+            clicks = EXCLUDED.clicks,
+            spend_micros = EXCLUDED.spend_micros,
+            reached_queries = EXCLUDED.reached_queries,
+            campaign_id = EXCLUDED.campaign_id,
             updated_at = NOW()
         """,
         (batch_id,),
@@ -690,7 +690,7 @@ def import_to_rtb_daily(
                     row_data = {
                         "metric_date": metric_date,
                         "hour": parse_int(get_value(row, mapping, "hour", "0")),
-                        "billing_id": get_value(row, mapping, "billing_id", "unknown"),
+                        "billing_id": get_value(row, mapping, "billing_id", ""),
                         "creative_id": get_value(row, mapping, "creative_id", ""),
                         "creative_size": canonicalize_size_string(
                             get_value(row, mapping, "creative_size", "unknown")
@@ -1397,7 +1397,7 @@ def import_to_web_domain_daily(
                     row_data = {
                         "metric_date": metric_date,
                         "buyer_account_id": buyer_account_id,
-                        "billing_id": get_value(row, mapping, "billing_id", "unknown"),
+                        "billing_id": get_value(row, mapping, "billing_id", ""),
                         "publisher_id": get_value(row, mapping, "publisher_id", ""),
                         "publisher_domain": domain,
                         "app_id": get_value(row, mapping, "app_id", ""),

@@ -13,6 +13,7 @@ from typing import Optional, Sequence
 from google.cloud import bigquery
 
 from services.precompute_utils import (
+    winning_batch_source,
     normalize_refresh_dates,
     record_refresh_log_postgres,
     record_refresh_run_postgres,
@@ -46,9 +47,9 @@ def _ensure_tables(conn) -> None:
             buyer_account_id TEXT NOT NULL,
             billing_id TEXT NOT NULL,
             creative_size TEXT NOT NULL,
-            reached_queries INTEGER DEFAULT 0,
-            impressions INTEGER DEFAULT 0,
-            spend_micros INTEGER DEFAULT 0,
+            reached_queries BIGINT DEFAULT 0,
+            impressions BIGINT DEFAULT 0,
+            spend_micros BIGINT DEFAULT 0,
             PRIMARY KEY (metric_date, buyer_account_id, billing_id, creative_size)
         )
         """
@@ -60,9 +61,9 @@ def _ensure_tables(conn) -> None:
             buyer_account_id TEXT NOT NULL,
             billing_id TEXT NOT NULL,
             country TEXT NOT NULL,
-            reached_queries INTEGER DEFAULT 0,
-            impressions INTEGER DEFAULT 0,
-            spend_micros INTEGER DEFAULT 0,
+            reached_queries BIGINT DEFAULT 0,
+            impressions BIGINT DEFAULT 0,
+            spend_micros BIGINT DEFAULT 0,
             PRIMARY KEY (metric_date, buyer_account_id, billing_id, country)
         )
         """
@@ -75,9 +76,9 @@ def _ensure_tables(conn) -> None:
             billing_id TEXT NOT NULL,
             publisher_id TEXT NOT NULL,
             publisher_name TEXT,
-            reached_queries INTEGER DEFAULT 0,
-            impressions INTEGER DEFAULT 0,
-            spend_micros INTEGER DEFAULT 0,
+            reached_queries BIGINT DEFAULT 0,
+            impressions BIGINT DEFAULT 0,
+            spend_micros BIGINT DEFAULT 0,
             PRIMARY KEY (metric_date, buyer_account_id, billing_id, publisher_id)
         )
         """
@@ -90,9 +91,9 @@ def _ensure_tables(conn) -> None:
             billing_id TEXT NOT NULL,
             creative_id TEXT NOT NULL,
             creative_size TEXT,
-            reached_queries INTEGER DEFAULT 0,
-            impressions INTEGER DEFAULT 0,
-            spend_micros INTEGER DEFAULT 0,
+            reached_queries BIGINT DEFAULT 0,
+            impressions BIGINT DEFAULT 0,
+            spend_micros BIGINT DEFAULT 0,
             PRIMARY KEY (metric_date, buyer_account_id, billing_id, creative_id)
         )
         """
@@ -157,7 +158,7 @@ def _ensure_tables(conn) -> None:
             clicks BIGINT NOT NULL DEFAULT 0,
             spend_micros BIGINT NOT NULL DEFAULT 0,
             source_used TEXT NOT NULL,
-            source_priority INTEGER NOT NULL DEFAULT 1,
+            source_priority BIGINT NOT NULL DEFAULT 1,
             data_scope TEXT NOT NULL DEFAULT 'billing',
             confidence NUMERIC(5,4) NOT NULL DEFAULT 1.0000,
             PRIMARY KEY (
@@ -247,7 +248,7 @@ def _refresh_canonical_reconciliation(
             1.0000
         FROM rtb_daily
         WHERE metric_date = ANY(%s::date[])
-          AND billing_id IS NOT NULL AND billing_id != ''
+          AND billing_id IS NOT NULL AND TRIM(billing_id) != ''
           AND buyer_account_id IS NOT NULL AND buyer_account_id != ''
           AND country IS NOT NULL AND country != ''{buyer_filter}
         GROUP BY metric_date, buyer_account_id, billing_id, country
@@ -280,7 +281,7 @@ def _refresh_canonical_reconciliation(
             1.0000
         FROM rtb_daily
         WHERE metric_date = ANY(%s::date[])
-          AND billing_id IS NOT NULL AND billing_id != ''
+          AND billing_id IS NOT NULL AND TRIM(billing_id) != ''
           AND buyer_account_id IS NOT NULL AND buyer_account_id != ''
           AND publisher_id IS NOT NULL AND publisher_id != ''{buyer_filter}
         GROUP BY metric_date, buyer_account_id, billing_id, publisher_id
@@ -440,7 +441,7 @@ async def refresh_config_breakdowns(
     )
     dates_param = coerce_dates(date_list)
     buyer_clause = " AND buyer_account_id = @buyer_account_id" if buyer_account_id else ""
-    buyer_clause_q = " AND q.buyer_account_id = @buyer_account_id" if buyer_account_id else ""
+    daily_src = winning_batch_source(rtb_daily_table, buyer_clause=buyer_clause, dates=True)
 
     size_rows = run_query(
         client,
@@ -453,10 +454,12 @@ async def refresh_config_breakdowns(
                 COALESCE(SUM(reached_queries), 0) AS reached_queries,
                 COALESCE(SUM(impressions), 0) AS impressions,
                 COALESCE(SUM(spend_micros), 0) AS spend_micros
-            FROM `{rtb_daily_table}`
+            FROM {daily_src}
             WHERE metric_date IN UNNEST(@dates)
+              AND report_type = 'performance_detail'
+              AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
               AND billing_id IS NOT NULL
-              AND billing_id != ''
+              AND TRIM(billing_id) != ''
               AND buyer_account_id IS NOT NULL
               AND buyer_account_id != ''
               AND creative_size IS NOT NULL
@@ -483,10 +486,12 @@ async def refresh_config_breakdowns(
                 COALESCE(SUM(reached_queries), 0) AS reached_queries,
                 COALESCE(SUM(impressions), 0) AS impressions,
                 COALESCE(SUM(spend_micros), 0) AS spend_micros
-            FROM `{rtb_daily_table}`
+            FROM {daily_src}
             WHERE metric_date IN UNNEST(@dates)
+              AND report_type = 'performance_detail'
+              AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
               AND billing_id IS NOT NULL
-              AND billing_id != ''
+              AND TRIM(billing_id) != ''
               AND buyer_account_id IS NOT NULL
               AND buyer_account_id != ''
               AND country IS NOT NULL
@@ -506,31 +511,25 @@ async def refresh_config_breakdowns(
         client,
         sql=f"""
             SELECT
-                q.metric_date,
-                q.buyer_account_id,
-                q.billing_id,
-                b.publisher_id,
-                MAX(b.publisher_name) AS publisher_name,
-                SUM(q.reached_queries) AS reached_queries,
-                SUM(q.impressions) AS impressions,
-                SUM(q.spend_micros) AS spend_micros
-            FROM `{rtb_daily_table}` q
-            JOIN `{rtb_daily_table}` b
-              ON q.metric_date = b.metric_date
-             AND q.hour = b.hour
-             AND q.creative_id = b.creative_id
-             -- Join safety: keep seat identity in the join so publisher attribution
-             -- never crosses buyer seats when dimension values overlap.
-             AND q.buyer_account_id = b.buyer_account_id
-             AND q.country = b.country
-            WHERE q.metric_date IN UNNEST(@dates)
-              AND q.billing_id IS NOT NULL
-              AND q.billing_id != ''
-              AND q.buyer_account_id IS NOT NULL
-              AND q.buyer_account_id != ''
-              AND b.publisher_id IS NOT NULL
-              AND b.publisher_id != ''{buyer_clause_q}
-            GROUP BY q.metric_date, q.buyer_account_id, q.billing_id, b.publisher_id
+                metric_date,
+                buyer_account_id,
+                billing_id,
+                publisher_id,
+                MAX(publisher_name) AS publisher_name,
+                SUM(reached_queries) AS reached_queries,
+                SUM(impressions) AS impressions,
+                SUM(spend_micros) AS spend_micros
+            FROM {daily_src}
+            WHERE metric_date IN UNNEST(@dates)
+              AND report_type = 'performance_detail'
+              AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
+              AND billing_id IS NOT NULL
+              AND TRIM(billing_id) != ''
+              AND buyer_account_id IS NOT NULL
+              AND buyer_account_id != ''
+              AND publisher_id IS NOT NULL
+              AND TRIM(publisher_id) != ''{buyer_clause}
+            GROUP BY metric_date, buyer_account_id, billing_id, publisher_id
         """,
         params=[
             bigquery.ArrayQueryParameter("dates", "DATE", dates_param),
@@ -553,10 +552,12 @@ async def refresh_config_breakdowns(
                 COALESCE(SUM(reached_queries), 0) AS reached_queries,
                 COALESCE(SUM(impressions), 0) AS impressions,
                 COALESCE(SUM(spend_micros), 0) AS spend_micros
-            FROM `{rtb_daily_table}`
+            FROM {daily_src}
             WHERE metric_date IN UNNEST(@dates)
+              AND report_type = 'performance_detail'
+              AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
               AND billing_id IS NOT NULL
-              AND billing_id != ''
+              AND TRIM(billing_id) != ''
               AND buyer_account_id IS NOT NULL
               AND buyer_account_id != ''
               AND creative_id IS NOT NULL
@@ -683,7 +684,7 @@ async def refresh_config_breakdowns(
                 COALESCE(SUM(spend_micros), 0)
             FROM rtb_daily
             WHERE metric_date = ANY(%s::date[])
-              AND billing_id IS NOT NULL AND billing_id != ''
+              AND billing_id IS NOT NULL AND TRIM(billing_id) != ''
               AND publisher_id IS NOT NULL AND publisher_id != ''
               AND buyer_account_id IS NOT NULL AND buyer_account_id != ''{fallback_buyer}
             GROUP BY metric_date, buyer_account_id, billing_id, publisher_id
@@ -731,7 +732,7 @@ async def refresh_config_breakdowns(
                 COALESCE(SUM(spend_micros), 0)
             FROM rtb_daily
             WHERE metric_date = ANY(%s::date[])
-              AND billing_id IS NOT NULL AND billing_id != ''
+              AND billing_id IS NOT NULL AND TRIM(billing_id) != ''
               AND buyer_account_id IS NOT NULL AND buyer_account_id != ''
               AND creative_id IS NOT NULL AND creative_id != ''{fallback_buyer}
             GROUP BY metric_date, buyer_account_id, billing_id, creative_id

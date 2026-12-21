@@ -13,6 +13,7 @@ from typing import Optional, Sequence
 from google.cloud import bigquery
 
 from services.precompute_utils import (
+    winning_batch_source, preferred_bidstream,
     normalize_refresh_dates,
     record_refresh_log_postgres,
     record_refresh_run_postgres,
@@ -29,12 +30,12 @@ HOME_TABLES_SQL = [
     CREATE TABLE IF NOT EXISTS home_seat_daily (
         metric_date TEXT NOT NULL,
         buyer_account_id TEXT NOT NULL,
-        reached_queries INTEGER DEFAULT 0,
-        impressions INTEGER DEFAULT 0,
-        bids INTEGER DEFAULT 0,
-        successful_responses INTEGER DEFAULT 0,
-        bid_requests INTEGER DEFAULT 0,
-        auctions_won INTEGER DEFAULT 0,
+        reached_queries BIGINT DEFAULT 0,
+        impressions BIGINT DEFAULT 0,
+        bids BIGINT DEFAULT 0,
+        successful_responses BIGINT DEFAULT 0,
+        bid_requests BIGINT DEFAULT 0,
+        auctions_won BIGINT DEFAULT 0,
         PRIMARY KEY (metric_date, buyer_account_id)
     )
     """,
@@ -44,12 +45,12 @@ HOME_TABLES_SQL = [
         buyer_account_id TEXT NOT NULL,
         publisher_id TEXT NOT NULL,
         publisher_name TEXT,
-        reached_queries INTEGER DEFAULT 0,
-        impressions INTEGER DEFAULT 0,
-        bids INTEGER DEFAULT 0,
-        successful_responses INTEGER DEFAULT 0,
-        bid_requests INTEGER DEFAULT 0,
-        auctions_won INTEGER DEFAULT 0,
+        reached_queries BIGINT DEFAULT 0,
+        impressions BIGINT DEFAULT 0,
+        bids BIGINT DEFAULT 0,
+        successful_responses BIGINT DEFAULT 0,
+        bid_requests BIGINT DEFAULT 0,
+        auctions_won BIGINT DEFAULT 0,
         PRIMARY KEY (metric_date, buyer_account_id, publisher_id)
     )
     """,
@@ -58,12 +59,12 @@ HOME_TABLES_SQL = [
         metric_date TEXT NOT NULL,
         buyer_account_id TEXT NOT NULL,
         country TEXT NOT NULL,
-        reached_queries INTEGER DEFAULT 0,
-        impressions INTEGER DEFAULT 0,
-        bids INTEGER DEFAULT 0,
-        successful_responses INTEGER DEFAULT 0,
-        bid_requests INTEGER DEFAULT 0,
-        auctions_won INTEGER DEFAULT 0,
+        reached_queries BIGINT DEFAULT 0,
+        impressions BIGINT DEFAULT 0,
+        bids BIGINT DEFAULT 0,
+        successful_responses BIGINT DEFAULT 0,
+        bid_requests BIGINT DEFAULT 0,
+        auctions_won BIGINT DEFAULT 0,
         PRIMARY KEY (metric_date, buyer_account_id, country)
     )
     """,
@@ -72,10 +73,10 @@ HOME_TABLES_SQL = [
         metric_date TEXT NOT NULL,
         buyer_account_id TEXT NOT NULL,
         billing_id TEXT NOT NULL,
-        reached_queries INTEGER DEFAULT 0,
-        impressions INTEGER DEFAULT 0,
-        bids_in_auction INTEGER DEFAULT 0,
-        auctions_won INTEGER DEFAULT 0,
+        reached_queries BIGINT DEFAULT 0,
+        impressions BIGINT DEFAULT 0,
+        bids_in_auction BIGINT DEFAULT 0,
+        auctions_won BIGINT DEFAULT 0,
         PRIMARY KEY (metric_date, buyer_account_id, billing_id)
     )
     """,
@@ -84,8 +85,8 @@ HOME_TABLES_SQL = [
         metric_date TEXT NOT NULL,
         buyer_account_id TEXT NOT NULL,
         creative_size TEXT NOT NULL,
-        reached_queries INTEGER DEFAULT 0,
-        impressions INTEGER DEFAULT 0,
+        reached_queries BIGINT DEFAULT 0,
+        impressions BIGINT DEFAULT 0,
         PRIMARY KEY (metric_date, buyer_account_id, creative_size)
     )
     """,
@@ -142,6 +143,10 @@ async def refresh_home_summaries(
     )
     dates_param = coerce_dates(date_list)
     buyer_clause = " AND buyer_account_id = @buyer_account_id" if buyer_account_id else ""
+    daily_src = winning_batch_source(rtb_daily_table, buyer_clause=buyer_clause, dates=True)
+    bidstream_src = preferred_bidstream(
+        winning_batch_source(bidstream_table, buyer_clause=buyer_clause, dates=True)
+    )
 
     seat_rows = run_query(
         client,
@@ -155,9 +160,9 @@ async def refresh_home_summaries(
                 SUM(successful_responses) AS successful_responses,
                 SUM(bid_requests) AS bid_requests,
                 SUM(auctions_won) AS auctions_won
-            FROM `{bidstream_table}`
+            FROM {bidstream_src}
             WHERE metric_date IN UNNEST(@dates)
-              AND report_type = 'rtb_bidstream_publisher'
+              AND report_type IN ('rtb_bidstream_geo', 'rtb_bidstream_publisher')
               AND buyer_account_id IS NOT NULL
               AND buyer_account_id != ''{buyer_clause}
             GROUP BY metric_date, buyer_account_id
@@ -185,7 +190,7 @@ async def refresh_home_summaries(
                 SUM(successful_responses) AS successful_responses,
                 SUM(bid_requests) AS bid_requests,
                 SUM(auctions_won) AS auctions_won
-            FROM `{bidstream_table}`
+            FROM {bidstream_src}
             WHERE metric_date IN UNNEST(@dates)
               AND report_type = 'rtb_bidstream_publisher'
               AND buyer_account_id IS NOT NULL
@@ -216,9 +221,9 @@ async def refresh_home_summaries(
                 SUM(successful_responses) AS successful_responses,
                 SUM(bid_requests) AS bid_requests,
                 SUM(auctions_won) AS auctions_won
-            FROM `{bidstream_table}`
+            FROM {bidstream_src}
             WHERE metric_date IN UNNEST(@dates)
-              AND report_type = 'rtb_bidstream_publisher'
+              AND report_type IN ('rtb_bidstream_geo', 'rtb_bidstream_publisher')
               AND buyer_account_id IS NOT NULL
               AND buyer_account_id != ''
               AND country IS NOT NULL
@@ -245,12 +250,14 @@ async def refresh_home_summaries(
                 SUM(impressions) AS impressions,
                 SUM(bids_in_auction) AS bids_in_auction,
                 SUM(auctions_won) AS auctions_won
-            FROM `{rtb_daily_table}`
+            FROM {daily_src}
             WHERE metric_date IN UNNEST(@dates)
+              AND report_type = 'performance_detail'
+              AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
               AND buyer_account_id IS NOT NULL
               AND buyer_account_id != ''
               AND billing_id IS NOT NULL
-              AND billing_id != ''{buyer_clause}
+              AND TRIM(billing_id) != ''{buyer_clause}
             GROUP BY metric_date, buyer_account_id, billing_id
         """,
         params=[
@@ -271,8 +278,10 @@ async def refresh_home_summaries(
                 creative_size,
                 SUM(reached_queries) AS reached_queries,
                 SUM(impressions) AS impressions
-            FROM `{rtb_daily_table}`
+            FROM {daily_src}
             WHERE metric_date IN UNNEST(@dates)
+              AND report_type = 'performance_detail'
+              AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
               AND buyer_account_id IS NOT NULL
               AND buyer_account_id != ''
               AND creative_size IS NOT NULL

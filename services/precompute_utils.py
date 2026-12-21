@@ -223,3 +223,37 @@ def record_refresh_run_postgres(
             finished_at,
         ),
     )
+
+
+def winning_batch_source(table_ref: str, *, buyer_clause: str = "", dates: bool = False) -> str:
+    """Return a subquery over ``table_ref`` keeping only the winning import
+    batch per (report_type, buyer, metric_date).
+
+    The raw tables are append-only: a re-delivered or restated report lands as
+    a NEW import_batch_id for the same day (docs/BRIEF_PARQUET_BQ_IDEMPOTENCY.md).
+    Summing across batches multiplied published spend three times in July 2026,
+    so readers must treat exactly one batch as a day's truth: the newest by the
+    export-stamped ``created_at``, with ``import_batch_id`` as a deterministic
+    tiebreak for legacy rows loaded before the stamp existed (their
+    ``created_at`` is NULL and sorts as the epoch).
+
+    RANK() (not ROW_NUMBER) keeps every row of the winning batch: all rows of
+    one batch share the same (created_at, import_batch_id) ordering key.
+    """
+    window = "IN UNNEST(@dates)" if dates else "BETWEEN @start_date AND @end_date"
+    return (
+        "(SELECT * FROM `" + table_ref + "` "
+        f"WHERE metric_date {window}" + buyer_clause + " "
+        "QUALIFY RANK() OVER ("
+        "PARTITION BY report_type, COALESCE(buyer_account_id, ''), metric_date "
+        "ORDER BY COALESCE(created_at, TIMESTAMP '1970-01-01 00:00:00+00') DESC, "
+        "COALESCE(import_batch_id, '') DESC) = 1)"
+    )
+
+
+def preferred_bidstream(source: str) -> str:
+    """Prefer the publisher cut, falling back to geo only on missing buyer-days."""
+    return f"""(SELECT * FROM {source}
+        WHERE report_type IN ('rtb_bidstream_publisher', 'rtb_bidstream_geo')
+        QUALIFY RANK() OVER (PARTITION BY buyer_account_id, metric_date
+            ORDER BY IF(report_type = 'rtb_bidstream_publisher', 0, 1)) = 1)"""
