@@ -84,9 +84,10 @@ export function SizeAnalysisSection({ days, buyerId }: SizeAnalysisSectionProps)
   const [copiedSizes, setCopiedSizes] = useState(false);
   const MIN_VISIBLE_WASTED_QPS = 0.01;
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['size-coverage', days, buyerId],
     queryFn: () => getQPSSizeCoverage(days, undefined, buyerId),
+    enabled: !!buyerId,
   });
 
   const gaps = data?.gaps || [];
@@ -112,7 +113,7 @@ export function SizeAnalysisSection({ days, buyerId }: SizeAnalysisSectionProps)
     }
   }, [noCreativeRows]);
 
-  if (isLoading) {
+  if (isLoading || !buyerId) {
     return (
       <div className="bg-white rounded-xl border border-gray-200 p-6">
         <div className="animate-pulse space-y-4">
@@ -126,11 +127,26 @@ export function SizeAnalysisSection({ days, buyerId }: SizeAnalysisSectionProps)
   }
 
   if (error || !data) {
+    const errorMessage = error instanceof Error ? error.message : null;
     return (
       <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-        <div className="flex items-center gap-2 text-red-700">
-          <AlertTriangle className="h-5 w-5" />
-          <span>{t.wasteAnalysis.failedToLoadSizeAnalysis}</span>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-red-700">
+            <AlertTriangle className="h-5 w-5 shrink-0" />
+            <div>
+              <div>{t.wasteAnalysis.failedToLoadSizeAnalysis}</div>
+              {errorMessage && (
+                <div className="text-xs text-red-600 mt-0.5">{errorMessage}</div>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void refetch()}
+            className="px-2.5 py-1 text-xs font-medium rounded-sm bg-red-100 text-red-800 hover:bg-red-200 shrink-0"
+          >
+            {t.common.retry}
+          </button>
         </div>
       </div>
     );

@@ -456,12 +456,14 @@ class HomeAnalyticsService:
             bids_in_auction = row["total_bids_in_auction"] or 0
             auctions_won = row["total_auctions_won"] or 0
 
-            if bids_in_auction > 0:
-                win_rate = (auctions_won / bids_in_auction * 100)
-            elif reached > 0:
-                win_rate = (impressions / reached * 100)
-            else:
-                win_rate = 0
+            # QPS efficiency: impressions / reached_queries (consistent with
+            # overall_win_rate_pct and config breakdown tabs).
+            delivery_win_rate = _safe_rate(impressions, reached)
+            auction_win_rate = (
+                round(_safe_rate(auctions_won, bids_in_auction), 1)
+                if bids_in_auction > 0
+                else None
+            )
 
             configs.append(
                 {
@@ -470,8 +472,9 @@ class HomeAnalyticsService:
                     "reached": reached,
                     "bids": 0,
                     "impressions": impressions,
-                    "win_rate_pct": round(win_rate, 1),
-                    "waste_pct": round(100 - win_rate, 1),
+                    "win_rate_pct": round(delivery_win_rate, 1),
+                    "waste_pct": round(100 - delivery_win_rate, 1),
+                    "auction_win_rate_pct": auction_win_rate,
                     "settings": {
                         "format": "BANNER",
                         "geos": [],

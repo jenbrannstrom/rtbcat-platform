@@ -138,9 +138,12 @@ export function GeoAnalysisSection({ geos, seatName }: GeoAnalysisSectionProps) 
   });
 
   const displayGeos = sortedGeos.slice(0, 15);
-  const totalReached = displayGeos.reduce((sum, g) => sum + asNumber(g.reached_queries), 0);
-  const totalWins = displayGeos.reduce((sum, g) => sum + asNumber(g.auctions_won ?? g.impressions), 0);
-  const overallWinRate = totalReached > 0
+  const totalReached = geos.reduce((sum, g) => sum + asNumber(g.reached_queries), 0);
+  const totalBids = geos.reduce((sum, g) => sum + asNumber(g.bids), 0);
+  const totalWins = geos.reduce((sum, g) => sum + asNumber(g.auctions_won ?? g.impressions), 0);
+  const overallWinRate = totalBids > 0
+    ? Math.min(100, totalWins / totalBids * 100)
+    : totalReached > 0
     ? Math.min(100, totalWins / totalReached * 100)
     : 0;
 

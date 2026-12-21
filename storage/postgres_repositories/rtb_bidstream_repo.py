@@ -452,26 +452,65 @@ class RtbBidstreamRepository:
         sort_by: str = "reached",
         sort_dir: str = "desc",
     ) -> list[dict[str, Any]]:
-        """Get geo breakdown for a config with canonical fallback."""
-        if not await self.table_exists("fact_delivery_daily"):
-            return []
-
-        primary_where = [
-            "billing_id = %s",
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
-            "country != ''",
-            "data_scope = 'billing'",
-        ]
-        primary_params: list = [billing_id, days]
-        if buyer_account_id:
-            primary_where.append("buyer_account_id = %s")
-            primary_params.append(buyer_account_id)
-        primary_params.append(limit)
+        """Get geo breakdown for a config with precompute fallback."""
         order_by = self._build_breakdown_order_by(
             sort_by, sort_dir, name_expr="country"
         )
 
-        rows = await pg_query(
+        if await self.table_exists("fact_delivery_daily"):
+            primary_where = [
+                "billing_id = %s",
+                "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+                "country != ''",
+                "data_scope = 'billing'",
+            ]
+            primary_params: list = [billing_id, days]
+            if buyer_account_id:
+                primary_where.append("buyer_account_id = %s")
+                primary_params.append(buyer_account_id)
+            primary_params.append(limit)
+
+            rows = await pg_query(
+                f"""
+                SELECT
+                    country as name,
+                    COALESCE(SUM(reached_queries), 0) as total_reached,
+                    COALESCE(SUM(impressions), 0) as total_impressions,
+                    COALESCE(SUM(spend_micros), 0) as total_spend_micros,
+                    'billing' as data_scope,
+                    source_used as data_source
+                FROM fact_delivery_daily
+                WHERE {" AND ".join(primary_where)}
+                GROUP BY country, source_used
+                ORDER BY {order_by}
+                LIMIT %s
+                """,
+                tuple(primary_params),
+            )
+            if rows:
+                return rows
+
+        fallback_table = None
+        for candidate in ("pretarg_geo_daily", "config_geo_daily"):
+            if await self.table_exists(candidate):
+                fallback_table = candidate
+                break
+        if not fallback_table:
+            return []
+
+        fallback_where = [
+            "billing_id = %s",
+            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "country IS NOT NULL",
+            "country != ''",
+        ]
+        fallback_params: list = [billing_id, days]
+        if buyer_account_id:
+            fallback_where.append("buyer_account_id = %s")
+            fallback_params.append(buyer_account_id)
+        fallback_params.append(limit)
+
+        return await pg_query(
             f"""
             SELECT
                 country as name,
@@ -479,16 +518,15 @@ class RtbBidstreamRepository:
                 COALESCE(SUM(impressions), 0) as total_impressions,
                 COALESCE(SUM(spend_micros), 0) as total_spend_micros,
                 'billing' as data_scope,
-                source_used as data_source
-            FROM fact_delivery_daily
-            WHERE {" AND ".join(primary_where)}
-            GROUP BY country, source_used
+                'precompute' as data_source
+            FROM {fallback_table}
+            WHERE {" AND ".join(fallback_where)}
+            GROUP BY country
             ORDER BY {order_by}
             LIMIT %s
             """,
-            tuple(primary_params),
+            tuple(fallback_params),
         )
-        return rows
 
     async def get_config_breakdown_publisher(
         self,
@@ -499,28 +537,68 @@ class RtbBidstreamRepository:
         sort_by: str = "reached",
         sort_dir: str = "desc",
     ) -> list[dict[str, Any]]:
-        """Get publisher breakdown for a config with canonical fallback."""
-        if not await self.table_exists("fact_delivery_daily"):
-            return []
-
-        primary_where = [
-            "billing_id = %s",
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
-            "publisher_id != ''",
-            "data_scope = 'billing'",
-        ]
-        primary_params: list = [billing_id, days]
-        if buyer_account_id:
-            primary_where.append("buyer_account_id = %s")
-            primary_params.append(buyer_account_id)
-        primary_params.append(limit)
+        """Get publisher breakdown for a config with precompute fallback."""
         order_by = self._build_breakdown_order_by(
             sort_by,
             sort_dir,
             name_expr="COALESCE(NULLIF(MAX(publisher_name), ''), publisher_id)",
         )
 
-        rows = await pg_query(
+        if await self.table_exists("fact_delivery_daily"):
+            primary_where = [
+                "billing_id = %s",
+                "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+                "publisher_id != ''",
+                "data_scope = 'billing'",
+            ]
+            primary_params: list = [billing_id, days]
+            if buyer_account_id:
+                primary_where.append("buyer_account_id = %s")
+                primary_params.append(buyer_account_id)
+            primary_params.append(limit)
+
+            rows = await pg_query(
+                f"""
+                SELECT
+                    publisher_id as target_value,
+                    COALESCE(NULLIF(MAX(publisher_name), ''), publisher_id) as name,
+                    COALESCE(SUM(reached_queries), 0) as total_reached,
+                    COALESCE(SUM(impressions), 0) as total_impressions,
+                    COALESCE(SUM(spend_micros), 0) as total_spend_micros,
+                    'billing' as data_scope,
+                    source_used as data_source
+                FROM fact_delivery_daily
+                WHERE {" AND ".join(primary_where)}
+                GROUP BY publisher_id, source_used
+                ORDER BY {order_by}
+                LIMIT %s
+                """,
+                tuple(primary_params),
+            )
+            if rows:
+                return rows
+
+        fallback_table = None
+        for candidate in ("pretarg_publisher_daily", "config_publisher_daily"):
+            if await self.table_exists(candidate):
+                fallback_table = candidate
+                break
+        if not fallback_table:
+            return []
+
+        fallback_where = [
+            "billing_id = %s",
+            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "publisher_id IS NOT NULL",
+            "publisher_id != ''",
+        ]
+        fallback_params: list = [billing_id, days]
+        if buyer_account_id:
+            fallback_where.append("buyer_account_id = %s")
+            fallback_params.append(buyer_account_id)
+        fallback_params.append(limit)
+
+        return await pg_query(
             f"""
             SELECT
                 publisher_id as target_value,
@@ -529,16 +607,15 @@ class RtbBidstreamRepository:
                 COALESCE(SUM(impressions), 0) as total_impressions,
                 COALESCE(SUM(spend_micros), 0) as total_spend_micros,
                 'billing' as data_scope,
-                source_used as data_source
-            FROM fact_delivery_daily
-            WHERE {" AND ".join(primary_where)}
-            GROUP BY publisher_id, source_used
+                'precompute' as data_source
+            FROM {fallback_table}
+            WHERE {" AND ".join(fallback_where)}
+            GROUP BY publisher_id
             ORDER BY {order_by}
             LIMIT %s
             """,
-            tuple(primary_params),
+            tuple(fallback_params),
         )
-        return rows
 
     async def get_config_breakdown_creative(
         self,

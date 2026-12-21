@@ -138,3 +138,9 @@ async def test_home_configs_use_overall_totals_when_present(monkeypatch: pytest.
     assert payload["total_reached"] == 1000
     assert payload["total_impressions"] == 200
     assert payload["overall_win_rate_pct"] == 20.0
+    # Per-config win_rate_pct and waste_pct reflect true QPS delivery efficiency
+    # (10 / 50 = 20.0% win, 80.0% waste), while auction_win_rate_pct preserves
+    # auctions_won / bids_in_auction (5 / 20 = 25.0%).
+    assert payload["configs"][0]["win_rate_pct"] == 20.0
+    assert payload["configs"][0]["waste_pct"] == 80.0
+    assert payload["configs"][0]["auction_win_rate_pct"] == 25.0

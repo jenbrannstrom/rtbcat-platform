@@ -29,7 +29,7 @@ import { cn } from '@/lib/utils';
 import { refreshPretargetingAfterMutation, type PretargetingPushResult } from '@/lib/pretargeting-refresh';
 import { isValidPublisherId } from '@/lib/publisher-validation';
 import { COMMONLY_BLOCKED, type BlockSuggestion } from '@/lib/commonly-blocked-publishers';
-import { Loader2, AlertCircle, AlertTriangle, ArrowUpDown, ChevronRight, ChevronDown, Info, ImageIcon, X, Check, Clock, Upload, Search, ExternalLink, Ban, ShieldAlert, RotateCcw, History } from 'lucide-react';
+import { Loader2, AlertCircle, AlertTriangle, ArrowUp, ArrowDown, ArrowUpDown, ChevronRight, ChevronDown, Info, ImageIcon, X, Check, Clock, Upload, Search, ExternalLink, Ban, ShieldAlert, RotateCcw, History } from 'lucide-react';
 import { AppDrilldownModal } from './app-drilldown-modal';
 import { useAccount } from '@/contexts/account-context';
 import { useTranslation } from '@/contexts/i18n-context';
@@ -126,8 +126,6 @@ export function ConfigBreakdownPanel({
   const [activeTab, setActiveTab] = useState<ConfigBreakdownType>('creative');
   const [sortKey, setSortKey] = useState<'name' | 'spend' | 'reached' | 'impressions' | 'win_rate'>('reached');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-  const contentRef = useRef<HTMLDivElement>(null);
-  const [height, setHeight] = useState(0);
   const [selectedApp, setSelectedApp] = useState<string | null>(null);
   const { selectedBuyerId } = useAccount();
   const [selectedSize, setSelectedSize] = useState<string | null>(null);
@@ -196,7 +194,7 @@ export function ConfigBreakdownPanel({
   );
 
   // Query for breakdown data
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['config-breakdown', billing_id, activeTab, selectedBuyerId, days, sortKey, sortDir],
     queryFn: () =>
       getConfigBreakdown(
@@ -291,13 +289,6 @@ export function ConfigBreakdownPanel({
     cancelChangeMutation.isPending ||
     applyAllMutation.isPending ||
     discardAllMutation.isPending;
-
-  // Animate height changes
-  useEffect(() => {
-    if (contentRef.current) {
-      setHeight(isExpanded ? contentRef.current.scrollHeight : 0);
-    }
-  }, [isExpanded, data, activeTab, selectedSize, sizeCreatives, sizeCreativesLoading, sizeCreativesMessage, isLoadingCreative, creativeLoadError]);
 
   useEffect(() => {
     setSelectedSize(null);
@@ -450,21 +441,23 @@ export function ConfigBreakdownPanel({
   const sortedBreakdown = data?.breakdown
     ? [...data.breakdown].sort((a, b) => {
         const dir = sortDir === 'asc' ? 1 : -1;
+        const aName = String(a?.name ?? '');
+        const bName = String(b?.name ?? '');
         if (sortKey === 'name') {
-          return (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' }) * dir;
+          return aName.localeCompare(bName, undefined, { sensitivity: 'base' }) * dir;
         }
 
         const getNumericValue = (item: ConfigBreakdownItem): number => {
           switch (sortKey) {
             case 'spend':
-              return asNumber(item.spend_usd);
+              return asNumber(item?.spend_usd);
             case 'impressions':
-              return asNumber(item.impressions);
+              return asNumber(item?.impressions);
             case 'win_rate':
-              return asNumber(item.win_rate);
+              return asNumber(item?.win_rate);
             case 'reached':
             default:
-              return asNumber(item.reached);
+              return asNumber(item?.reached);
           }
         };
 
@@ -474,7 +467,7 @@ export function ConfigBreakdownPanel({
         }
 
         // Stable tiebreaker for equal numeric values.
-        return (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' });
+        return aName.localeCompare(bName, undefined, { sensitivity: 'base' });
       })
     : [];
 
@@ -581,7 +574,9 @@ export function ConfigBreakdownPanel({
     : sortedBreakdown;
   const sizeRows = activeTab === 'size' ? sortedBreakdown : [];
   const visibleSizeRows = activeTab === 'size'
-    ? (showLowVolumeSizes ? sizeRows : sizeRows.filter((row) => (row.impressions ?? 0) >= 1000))
+    ? (showLowVolumeSizes
+        ? sizeRows
+        : sizeRows.filter((row) => Math.max(asNumber(row.reached), asNumber(row.impressions)) >= 1000))
     : [];
   const hiddenLowVolumeSizeCount = activeTab === 'size'
     ? sizeRows.length - visibleSizeRows.length
@@ -1014,12 +1009,19 @@ export function ConfigBreakdownPanel({
     setSortDir('desc');
   };
 
+  const renderSortIcon = (key: typeof sortKey) => {
+    if (sortKey !== key) return <ArrowUpDown className="h-3 w-3 text-gray-400" />;
+    return sortDir === 'asc'
+      ? <ArrowUp className="h-3 w-3 text-gray-700" />
+      : <ArrowDown className="h-3 w-3 text-gray-700" />;
+  };
+
+  if (!isExpanded) {
+    return null;
+  }
+
   return (
-    <div
-      className="overflow-hidden transition-all duration-300 ease-in-out"
-      style={{ height: isExpanded ? height : 0 }}
-    >
-      <div ref={contentRef} className="border-t bg-gray-50/50 px-4 py-2">
+    <div className="border-t bg-gray-50/50 px-4 py-2">
         {/* Tabs */}
         <div className="flex gap-1 mb-2">
           {TABS.map((tab) => (
@@ -1047,8 +1049,20 @@ export function ConfigBreakdownPanel({
         )}
 
         {error && (
-          <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-red-600 text-sm">
-            {t.pretargeting.failedToLoadBreakdownData}
+          <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-red-600 text-sm flex items-center justify-between gap-3">
+            <div>
+              <div>{t.pretargeting.failedToLoadBreakdownData}</div>
+              {error instanceof Error && error.message && (
+                <div className="text-xs text-red-500 mt-0.5">{error.message}</div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => void refetch()}
+              className="px-2.5 py-1 text-xs font-medium rounded-sm bg-red-100 text-red-800 hover:bg-red-200 shrink-0"
+            >
+              {t.common.retry}
+            </button>
           </div>
         )}
 
@@ -1541,7 +1555,7 @@ export function ConfigBreakdownPanel({
                 )}
               >
                 {t.common.name}
-                <ArrowUpDown className="h-3 w-3" />
+                {renderSortIcon("name")}
               </button>
               <button
                 type="button"
@@ -1552,7 +1566,7 @@ export function ConfigBreakdownPanel({
                 )}
               >
                 {t.campaigns.spend}
-                <ArrowUpDown className="h-3 w-3" />
+                {renderSortIcon("spend")}
               </button>
               <button
                 type="button"
@@ -1563,7 +1577,7 @@ export function ConfigBreakdownPanel({
                 )}
               >
                 {t.dashboard.reached}
-                <ArrowUpDown className="h-3 w-3" />
+                {renderSortIcon("reached")}
               </button>
               <button
                 type="button"
@@ -1574,7 +1588,7 @@ export function ConfigBreakdownPanel({
                 )}
               >
                 {t.pretargeting.columnImpShort}
-                <ArrowUpDown className="h-3 w-3" />
+                {renderSortIcon("impressions")}
               </button>
               <button
                 type="button"
@@ -1585,7 +1599,7 @@ export function ConfigBreakdownPanel({
                 )}
               >
                 {t.dashboard.winRate}
-                <ArrowUpDown className="h-3 w-3" />
+                {renderSortIcon("win_rate")}
               </button>
               {activeTab === "creative" && (
                 <>
@@ -1594,10 +1608,7 @@ export function ConfigBreakdownPanel({
                 </>
               )}
               {activeTab === "size" && (
-                <>
-                  <div className="col-span-1 text-right">{t.pretargeting.columnStatus}</div>
-                  <div className="col-span-1 text-right">{t.pretargeting.columnAction}</div>
-                </>
+                <div className="col-span-2 text-right">Block / Open</div>
               )}
               {activeTab === "publisher" && (
                 <>
@@ -1620,9 +1631,6 @@ export function ConfigBreakdownPanel({
 	                const hasPendingToggle = Boolean(pendingAdd || pendingRemove);
 	                const includedInConfig = activeTab === 'size' ? isSizeIncluded(item.name) : false;
 	                const selectedForBulk = activeTab === 'size' ? selectedSizes.has(item.name) : false;
-	                const sizeStatus = hasPendingToggle
-	                  ? (pendingAdd ? 'Pending allow' : 'Pending block')
-	                  : (includedInConfig ? 'Allowed' : 'Blocked');
 	                const publisherTargetValue = activeTab === 'publisher'
 	                  ? (item.target_value || item.name)
 	                  : '';
@@ -1770,40 +1778,51 @@ export function ConfigBreakdownPanel({
                         </>
                       )}
 	                      {activeTab === 'size' && (
-	                        <>
-                          <div className="col-span-1 text-right text-xs">
-                            <span
+	                        <div className="col-span-2 flex items-center justify-end">
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={includedInConfig}
+                              aria-label={`${item.name}: ${includedInConfig ? 'Open' : 'Blocked'}`}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                toggleSizeBlockState(item.name);
+                              }}
+                              disabled={changeActionBusy}
                               className={cn(
-                                'rounded-sm px-1.5 py-0.5 font-medium',
-                                sizeStatus === 'Allowed' && 'bg-green-50 text-green-700',
-                                sizeStatus === 'Blocked' && 'bg-gray-100 text-gray-700',
-                                sizeStatus === 'Pending allow' && 'bg-amber-100 text-amber-800',
-                                sizeStatus === 'Pending block' && 'bg-amber-100 text-amber-800'
+                                'inline-flex items-center gap-2 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-50',
+                                hasPendingToggle
+                                  ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                  : includedInConfig
+                                  ? 'border-green-200 bg-green-50 text-green-700 hover:bg-green-100'
+                                  : 'border-gray-200 bg-gray-100 text-gray-600 hover:bg-gray-200'
                               )}
+                              title={includedInConfig ? t.pretargeting.blockSizeRemoveTargeting : t.pretargeting.allowSizeAddTargeting}
                             >
-                              {translateStatusLabel(sizeStatus)}
-                            </span>
+                              <span
+                                className={cn(
+                                  'relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full transition-colors',
+                                  hasPendingToggle
+                                    ? 'bg-amber-500'
+                                    : includedInConfig
+                                    ? 'bg-green-500'
+                                    : 'bg-gray-400'
+                                )}
+                              >
+                                <span
+                                  className={cn(
+                                    'inline-block h-2.5 w-2.5 transform rounded-full bg-white transition-transform',
+                                    includedInConfig ? 'translate-x-3' : 'translate-x-0.5'
+                                  )}
+                                />
+                              </span>
+                              <span>
+                                {hasPendingToggle
+                                  ? (pendingAdd ? 'Pending open' : 'Pending block')
+                                  : (includedInConfig ? 'Open' : 'Blocked')}
+                              </span>
+                            </button>
                           </div>
-                          <div className="col-span-1 flex justify-end">
-                          <button
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              toggleSizeBlockState(item.name);
-                            }}
-                            disabled={changeActionBusy}
-                            className={cn(
-                              'inline-flex items-center gap-1 rounded-sm border px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-50',
-                              includedInConfig
-                                ? 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
-                                : 'border-green-200 bg-green-50 text-green-700 hover:bg-green-100'
-                            )}
-                            title={includedInConfig ? t.pretargeting.blockSizeRemoveTargeting : t.pretargeting.allowSizeAddTargeting}
-                          >
-                            {includedInConfig ? <X className="h-3 w-3" /> : <Check className="h-3 w-3" />}
-                            {includedInConfig ? t.pretargeting.block : t.pretargeting.allow}
-                          </button>
-                        </div>
-	                        </>
 	                      )}
 	                      {activeTab === 'publisher' && (
 	                        <>
@@ -1906,7 +1925,7 @@ export function ConfigBreakdownPanel({
               })}
               {activeTab === 'size' && visibleSizeRows.length === 0 && sortedBreakdown.length > 0 && (
                 <div className="px-3 py-4 text-sm text-gray-500">
-                  {t.pretargeting.noSizesMeetDefaultThreshold.replace('{threshold}', '1,000 impressions')}
+                  {t.pretargeting.noSizesMeetDefaultThreshold.replace('{threshold}', '1,000 reached queries')}
                   {hiddenLowVolumeSizeCount > 0 && (
                     <button
                       onClick={() => setShowLowVolumeSizes(true)}
@@ -2318,7 +2337,6 @@ export function ConfigBreakdownPanel({
             }}
           />
         )}
-      </div>
     </div>
   );
 }
