@@ -7,15 +7,15 @@ from storage.bigquery import build_table_ref, coerce_dates, get_bigquery_client,
 from storage.postgres import execute_many, pg_transaction_async
 
 
-def coverage_rows(client, dates, buyer_id=None):
-    table = build_table_ref(client, table_env="BIGQUERY_RTB_DAILY_TABLE", default_table="rtb_daily")
+def coverage_rows(client, dates, buyer_id=None, *, table=None, query_fn=None):
+    table = table or build_table_ref(client, table_env="BIGQUERY_RTB_DAILY_TABLE", default_table="rtb_daily")
     params = [bigquery.ArrayQueryParameter("dates", "DATE", coerce_dates(dates))]
     clause = ""
     if buyer_id:
         clause = " AND buyer_account_id = @buyer_account_id"
         params.append(bigquery.ScalarQueryParameter("buyer_account_id", "STRING", buyer_id))
     source = winning_batch_source(table, dates=True, buyer_clause=clause)
-    return run_query(client, sql=f"""
+    return (query_fn or run_query)(client, sql=f"""
         SELECT metric_date, buyer_account_id, billing_id,
                COALESCE(SUM(reached_queries), 0) AS total,
                COALESCE(SUM(IF(LOWER(TRIM(publisher_id)) NOT IN ('', 'unknown'),
