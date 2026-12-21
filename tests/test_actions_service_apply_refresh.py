@@ -364,3 +364,83 @@ async def test_rejected_batch_marks_no_changes_applied(monkeypatch):
     assert changes.applied == []
     assert pretargeting.saved_rows == []
     assert client.live_config["maximumQps"] == "10000"
+
+
+@pytest.mark.asyncio
+async def test_apply_all_auto_creates_comparison_on_success(monkeypatch):
+    pretargeting = _PretargetingStub({"billing_id": "b-1", "config_id": "cfg-1", "bidder_id": "bidder-B"})
+    changes = _ChangesStub([_qps_change(1, "b-1", "12000"), _qps_change(2, "b-1", "15000")])
+    client = _GoogleClientStub({"configId": "cfg-1", "billingId": "b-1", "maximumQps": "10000"})
+    snapshots = SimpleNamespace(
+        create_snapshot=AsyncMock(return_value={"id": 77, "billing_id": "b-1"}),
+        create_comparison=AsyncMock(return_value={"id": 101, "status": "in_progress"}),
+    )
+    service = ActionsService(
+        changes_service=changes,
+        pretargeting_service=pretargeting,
+        snapshots_service=snapshots,
+        seats_service=object(),
+    )
+    monkeypatch.setattr(service, "_get_pretargeting_client", AsyncMock(return_value=(client, "cfg-1", "bidder-B")))
+
+    result = await service.apply_all_pending_changes("b-1", dry_run=False)
+
+    assert result["status"] == "completed"
+    assert result["changes_applied"] == 2
+    snapshots.create_comparison.assert_awaited_once()
+    kwargs = snapshots.create_comparison.await_args.kwargs
+    assert kwargs["billing_id"] == "b-1"
+    assert kwargs["before_snapshot_id"] == 77
+    assert kwargs["comparison_name"] == "Push (2 changes)"
+    assert kwargs["auto_created"] is True
+    assert kwargs["changes_summary"] == "set_maximum_qps: 12000, set_maximum_qps: 15000"
+
+
+@pytest.mark.asyncio
+async def test_apply_all_comparison_failure_does_not_mask_successful_push(monkeypatch, caplog):
+    pretargeting = _PretargetingStub({"billing_id": "b-1", "config_id": "cfg-1", "bidder_id": "bidder-B"})
+    changes = _ChangesStub([_qps_change(1, "b-1", "12000")])
+    client = _GoogleClientStub({"configId": "cfg-1", "billingId": "b-1", "maximumQps": "10000"})
+    snapshots = SimpleNamespace(
+        create_snapshot=AsyncMock(return_value={"id": 77, "billing_id": "b-1"}),
+        create_comparison=AsyncMock(side_effect=RuntimeError("comparison table locked")),
+    )
+    service = ActionsService(
+        changes_service=changes,
+        pretargeting_service=pretargeting,
+        snapshots_service=snapshots,
+        seats_service=object(),
+    )
+    monkeypatch.setattr(service, "_get_pretargeting_client", AsyncMock(return_value=(client, "cfg-1", "bidder-B")))
+
+    with caplog.at_level(logging.WARNING):
+        result = await service.apply_all_pending_changes("b-1", dry_run=False)
+
+    assert result["status"] == "completed"
+    assert result["changes_applied"] == 1
+    assert result["changes_failed"] == 0
+    assert changes.applied == [1]
+    assert "Auto-creating post-push comparison failed for billing b-1" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_apply_all_failed_push_does_not_create_comparison(monkeypatch):
+    pretargeting = _PretargetingStub({"billing_id": "b-1", "config_id": "cfg-1", "bidder_id": "bidder-B"})
+    changes = _ChangesStub([_qps_change(1, "b-1", "12000")])
+    snapshots = SimpleNamespace(
+        create_snapshot=AsyncMock(return_value={"id": 77, "billing_id": "b-1"}),
+        create_comparison=AsyncMock(),
+    )
+    service = ActionsService(
+        changes_service=changes,
+        pretargeting_service=pretargeting,
+        snapshots_service=snapshots,
+        seats_service=object(),
+    )
+    monkeypatch.setattr(service, "_get_pretargeting_client", AsyncMock(side_effect=RuntimeError("403")))
+
+    result = await service.apply_all_pending_changes("b-1", dry_run=False)
+
+    assert result["changes_applied"] == 0
+    assert result["changes_failed"] == 1
+    snapshots.create_comparison.assert_not_awaited()

@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 import copy
 import json
+import logging
 import time
 from typing import Any
 
@@ -13,6 +14,8 @@ from storage.postgres_repositories.performance_repo import PerformanceRepository
 from storage.postgres_repositories.pretargeting_repo import PretargetingRepository
 from storage.postgres_repositories.snapshots_repo import SnapshotsRepository
 from utils.list_payloads import parse_list_payload
+
+logger = logging.getLogger(__name__)
 
 
 class SnapshotsService:
@@ -164,8 +167,12 @@ class SnapshotsService:
         billing_id: str,
         comparison_name: str | None,
         before_snapshot_id: int,
-        before_start_date: str | None,
-        before_end_date: str | None,
+        before_start_date: str | None = None,
+        before_end_date: str | None = None,
+        *,
+        buyer_account_id: str | None = None,
+        auto_created: bool = False,
+        changes_summary: str | None = None,
     ) -> dict[str, Any]:
         if not billing_id:
             raise ValueError("billing_id is required")
@@ -184,6 +191,9 @@ class SnapshotsService:
             before_snapshot_id=before_snapshot_id,
             before_start_date=start,
             before_end_date=end,
+            buyer_account_id=buyer_account_id,
+            auto_created=auto_created,
+            changes_summary=changes_summary,
         )
         comparison = await self._comparisons.get_comparison(comparison_id)
         if not comparison:
@@ -257,6 +267,8 @@ class SnapshotsService:
                 raise ValueError(f"Incomplete coverage for {lo} through {hi}")
             windows.append(self._metrics(perf))
         before, post = windows
+        if (post.get("total_reached_queries") or 0) <= 0:
+            raise ValueError(f"No reached queries in after window ({after} through {last})")
         metrics = dict(before_start_date=start, before_end_date=end, after_start_date=after, after_end_date=last)
         for key, name in [("total_reached_queries", "reached_queries"), ("total_impressions", "impressions"),
                           ("total_spend_usd", "spend"), ("ctr_pct", "ctr"), ("cpm_usd", "cpm"),
@@ -276,3 +288,95 @@ class SnapshotsService:
 
     async def get_comparison(self, comparison_id: int) -> dict | None:
         return await self._comparisons.get_comparison(comparison_id)
+
+    async def auto_complete_due_comparisons(
+        self,
+        min_age_days: int = 7,
+        allowed_buyer_ids: list[str] | None = None,
+    ) -> dict[str, int]:
+        due_rows = await self._comparisons.list_due_in_progress_comparisons(
+            min_age_days=min_age_days,
+            allowed_buyer_ids=allowed_buyer_ids,
+        )
+        checked = len(due_rows)
+        completed = 0
+        skipped = 0
+        for row in due_rows:
+            comparison_id = row["id"]
+            billing_id = row["billing_id"]
+            try:
+                await self.complete_comparison(comparison_id, billing_id)
+                completed += 1
+            except ValueError:
+                skipped += 1
+            except Exception:
+                logger.warning(
+                    "Auto-complete skipped comparison %s (billing_id=%s) due to error",
+                    comparison_id,
+                    billing_id,
+                    exc_info=True,
+                )
+                skipped += 1
+        if completed > 0:
+            self._COMPARISONS_LIST_CACHE.clear()
+        return {
+            "checked": checked,
+            "completed": completed,
+            "skipped": skipped,
+        }
+
+    async def get_reclaimed_qps_summary(
+        self,
+        buyer_id: str | None = None,
+        days: int = 30,
+    ) -> dict[str, Any]:
+        completed_rows = await self._comparisons.list_completed_comparisons_for_buyer(
+            buyer_id=buyer_id,
+            days=days,
+        )
+        in_progress_count = await self._comparisons.count_in_progress_comparisons_for_buyer(
+            buyer_id=buyer_id,
+        )
+        completed_count = len(completed_rows)
+
+        wasted_qps_reclaimed = 0.0
+        net_qps_delta = 0.0
+        total_reached_queries_delta = 0
+        waste_deltas: list[float] = []
+
+        for row in completed_rows:
+            avg_qps_delta = row.get("avg_qps_delta")
+            if avg_qps_delta is not None:
+                delta_val = float(avg_qps_delta)
+                net_qps_delta += delta_val
+                if delta_val < 0:
+                    wasted_qps_reclaimed += -delta_val
+
+            reached_delta = row.get("reached_queries_delta")
+            if reached_delta is not None:
+                total_reached_queries_delta += int(reached_delta)
+
+            waste_delta = row.get("waste_rate_delta_pct")
+            if waste_delta is not None:
+                waste_deltas.append(float(waste_delta))
+
+        wasted_qps_reclaimed_rounded = round(wasted_qps_reclaimed, 3)
+        net_qps_delta_rounded = round(net_qps_delta, 3)
+        avg_waste_rate_delta_pct = (
+            round(sum(waste_deltas) / len(waste_deltas), 2)
+            if waste_deltas
+            else None
+        )
+
+        return {
+            "buyer_id": buyer_id,
+            "days": days,
+            "completed_count": completed_count,
+            "in_progress_count": in_progress_count,
+            "total_qps_reclaimed": wasted_qps_reclaimed_rounded,
+            "wasted_qps_reclaimed": wasted_qps_reclaimed_rounded,
+            "net_qps_delta": net_qps_delta_rounded,
+            "total_reached_queries_delta": total_reached_queries_delta,
+            "avg_waste_rate_delta_pct": avg_waste_rate_delta_pct,
+            "recent_completed": completed_rows[:5],
+        }

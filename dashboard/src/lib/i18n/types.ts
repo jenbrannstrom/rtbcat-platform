@@ -89,6 +89,7 @@ export interface Translations {
     publisher: string;
     geo: string;
     size: string;
+    bidFiltering: string;
   };
 
   settingsNav: {

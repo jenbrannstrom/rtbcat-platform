@@ -417,7 +417,8 @@ async def get_publisher_waste(
 
 @router.get("/analytics/bid-filtering", tags=["QPS Optimization"])
 async def get_bid_filtering_analysis(
-    days: int = Query(7, ge=1, le=30),
+    days: int = Query(7, ge=1, le=90),
+    buyer_id: Optional[str] = Query(None, description="Filter by buyer/seat ID"),
     bidder_id: Optional[str] = Query(None, description="Filter by bidder account ID"),
     store=Depends(get_store),
     user: User = Depends(get_current_user),
@@ -429,14 +430,36 @@ async def get_bid_filtering_analysis(
     - Volume (bids filtered)
     - Opportunity cost
 
-    Use this to identify and fix creative policy issues.
+    Includes top offending creatives per reason to identify and fix creative policy issues.
     """
     try:
-        bidder_id = await resolve_bidder_id(bidder_id, store=store, user=user)
+        resolved_buyer_id: Optional[str] = None
+        resolved_bidder_id: Optional[str] = None
+
+        if bidder_id is not None:
+            resolved_bidder_id = await resolve_bidder_id(bidder_id, store=store, user=user)
+            if buyer_id is not None:
+                resolved_buyer_id = await resolve_buyer_id(buyer_id, store=store, user=user)
+        else:
+            resolved_buyer_id = await resolve_buyer_id(buyer_id, store=store, user=user)
+
         optimizer = QPSOptimizer()
-        result = await optimizer.get_bid_filtering_analysis(days, bidder_id)
+        result = await optimizer.get_bid_filtering_analysis(
+            days,
+            bidder_id=resolved_bidder_id,
+            buyer_id=resolved_buyer_id,
+        )
+        total_bids_filtered = sum(int(item.get("bids_filtered") or 0) for item in result)
+        total_opportunity_cost_usd = round(
+            sum(float(item.get("opportunity_cost_usd") or 0.0) for item in result),
+            2,
+        )
         return {
             "period_days": days,
+            "buyer_id": resolved_buyer_id,
+            "bidder_id": resolved_bidder_id,
+            "total_bids_filtered": total_bids_filtered,
+            "total_opportunity_cost_usd": total_opportunity_cost_usd,
             "filtering_reasons": result,
             "count": len(result),
         }

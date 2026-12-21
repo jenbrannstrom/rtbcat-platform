@@ -269,41 +269,97 @@ class QPSOptimizer:
         self,
         days: int = 7,
         bidder_id: Optional[str] = None,
+        buyer_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Analyze bid filtering reasons from rtb_bid_filtering table.
 
         Returns:
-            Reasons why bids are filtered, ranked by volume and opportunity cost.
-            AI uses this to fix creative policies or publisher issues.
+            Reasons why bids are filtered, ranked by volume and opportunity cost,
+            including share of filtered bids and top 5 offending creatives per reason.
         """
-        bidder_filter = "AND bidder_id = ?" if bidder_id else ""
-        params = [f'-{days - 1} days']
+        scope_clauses: list[str] = []
+        scope_params: list[Any] = []
+        if buyer_id:
+            scope_clauses.append("AND buyer_account_id = %s")
+            scope_params.append(buyer_id)
         if bidder_id:
-            params.append(bidder_id)
+            scope_clauses.append("AND bidder_id = %s")
+            scope_params.append(bidder_id)
+        scope_sql = " ".join(scope_clauses)
 
         rows = await db_query(f"""
             SELECT
                 filtering_reason,
-                COUNT(DISTINCT country) as countries_affected,
-                SUM(bids) as total_bids_filtered,
-                SUM(bids_in_auction) as bids_in_auction,
-                SUM(opportunity_cost_micros) as opportunity_cost_micros
+                COUNT(DISTINCT country) AS countries_affected,
+                SUM(bids) AS total_bids_filtered,
+                SUM(bids_in_auction) AS bids_in_auction,
+                SUM(opportunity_cost_micros) AS opportunity_cost_micros
             FROM rtb_bid_filtering
-            WHERE metric_date BETWEEN date('now', ?) AND CURRENT_DATE
-              {bidder_filter}
+            WHERE metric_date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE
+              AND filtering_reason IS NOT NULL AND filtering_reason <> ''
+              {scope_sql}
             GROUP BY filtering_reason
-            ORDER BY total_bids_filtered DESC
+            ORDER BY total_bids_filtered DESC, filtering_reason ASC
             LIMIT 20
-        """, params)
+        """, (days, *scope_params))
+
+        if not rows:
+            return []
+
+        reasons = [row["filtering_reason"] for row in rows]
+        creative_rows = await db_query(f"""
+            WITH creative_totals AS (
+                SELECT
+                    filtering_reason,
+                    creative_id,
+                    SUM(bids) AS bids_filtered,
+                    SUM(opportunity_cost_micros) AS opportunity_cost_micros
+                FROM rtb_bid_filtering
+                WHERE metric_date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE
+                  AND filtering_reason = ANY(%s)
+                  AND creative_id IS NOT NULL AND creative_id <> ''
+                  {scope_sql}
+                GROUP BY filtering_reason, creative_id
+            ),
+            ranked AS (
+                SELECT
+                    filtering_reason,
+                    creative_id,
+                    bids_filtered,
+                    opportunity_cost_micros,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY filtering_reason
+                        ORDER BY bids_filtered DESC, creative_id ASC
+                    ) AS rn
+                FROM creative_totals
+            )
+            SELECT filtering_reason, creative_id, bids_filtered, opportunity_cost_micros
+            FROM ranked
+            WHERE rn <= 5
+            ORDER BY filtering_reason, rn
+        """, (days, reasons, *scope_params))
+
+        top_creatives_by_reason: Dict[str, List[Dict[str, Any]]] = {}
+        for crow in creative_rows:
+            reason_key = crow["filtering_reason"]
+            top_creatives_by_reason.setdefault(reason_key, []).append({
+                "creative_id": str(crow["creative_id"]),
+                "bids_filtered": int(crow["bids_filtered"] or 0),
+                "opportunity_cost_usd": round(float(crow["opportunity_cost_micros"] or 0) / 1_000_000, 2),
+            })
+
+        total_filtered = sum(int(row["total_bids_filtered"] or 0) for row in rows)
 
         return [
             {
                 "reason": row["filtering_reason"],
-                "countries_affected": row["countries_affected"] or 0,
-                "bids_filtered": row["total_bids_filtered"] or 0,
-                "bids_in_auction": row["bids_in_auction"] or 0,
-                "opportunity_cost_usd": (row["opportunity_cost_micros"] or 0) / 1_000_000,
+                "countries_affected": int(row["countries_affected"] or 0),
+                "bids_filtered": int(row["total_bids_filtered"] or 0),
+                "pct_of_filtered": round(_safe_rate(row["total_bids_filtered"] or 0, total_filtered), 2),
+                "bids_in_auction": int(row["bids_in_auction"] or 0),
+                "opportunity_cost_usd": round(float(row["opportunity_cost_micros"] or 0) / 1_000_000, 2),
+                "top_creatives": top_creatives_by_reason.get(row["filtering_reason"], []),
             }
             for row in rows
         ]

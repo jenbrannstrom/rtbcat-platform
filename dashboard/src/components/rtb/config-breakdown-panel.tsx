@@ -18,6 +18,7 @@ import {
   getSnapshots,
   rollbackSnapshot,
   type ConfigBreakdownType,
+  type ConfigBreakdownSortBy,
   type ConfigBreakdownItem,
   type ConfigCreativesItem,
   type GeoSearchResult,
@@ -57,6 +58,14 @@ function formatNumber(n: number): string {
   if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
   if (n >= 1000) return `${(n / 1000).toFixed(1)}K`;
   return n.toString();
+}
+
+function formatQps(qps: number): string {
+  if (!Number.isFinite(qps) || qps <= 0) return '0';
+  if (qps >= 1000) return `${(qps / 1000).toFixed(1)}K`;
+  if (qps >= 10) return qps.toFixed(1);
+  if (qps >= 1) return qps.toFixed(1);
+  return qps.toFixed(2);
 }
 
 function formatMoney(amount: number): string {
@@ -124,7 +133,7 @@ export function ConfigBreakdownPanel({
 }: ConfigBreakdownPanelProps) {
   const { t, language } = useTranslation();
   const [activeTab, setActiveTab] = useState<ConfigBreakdownType>('creative');
-  const [sortKey, setSortKey] = useState<'name' | 'spend' | 'reached' | 'impressions' | 'win_rate'>('reached');
+  const [sortKey, setSortKey] = useState<ConfigBreakdownSortBy>('reached');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [selectedApp, setSelectedApp] = useState<string | null>(null);
   const { selectedBuyerId } = useAccount();
@@ -293,7 +302,7 @@ export function ConfigBreakdownPanel({
     setFullCreative(null);
     setCreativeLoadError(null);
     setExpandedCountries(new Set());
-    setSortKey('reached');
+    setSortKey(activeTab === 'creative' ? 'reached' : 'wasted_qps');
     setSortDir('desc');
     setShowLowVolumeSizes(false);
     setSelectedSizes(new Set());
@@ -451,6 +460,8 @@ export function ConfigBreakdownPanel({
               return asNumber(item?.impressions);
             case 'win_rate':
               return asNumber(item?.win_rate);
+            case 'wasted_qps':
+              return asNumber(item?.wasted_qps);
             case 'reached':
             default:
               return asNumber(item?.reached);
@@ -1125,6 +1136,21 @@ export function ConfigBreakdownPanel({
             </div>
             {activeTab === 'publisher' && (
               <div className="mb-2 space-y-1.5">
+                {data?.attribution_coverage_pct != null && data.attribution_coverage_pct < 95 && (
+                  <div
+                    className="flex items-center gap-2 px-2.5 py-1.5 bg-blue-50 border border-blue-200 rounded-sm text-xs text-blue-800"
+                    data-testid="publisher-attribution-coverage-banner"
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+                    <span>
+                      Showing <span className="font-semibold">{data.attribution_coverage_pct.toFixed(1)}%</span> of config reached queries with direct publisher attribution
+                      {data.config_total_reached != null && data.attributed_reached != null && (
+                        <> ({formatNumber(data.attributed_reached)} of {formatNumber(data.config_total_reached)})</>
+                      )}
+                      ; <span className="font-semibold">{(100 - data.attribution_coverage_pct).toFixed(1)}%</span> unattributed in source report.
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-center gap-2 px-2 py-1.5 bg-amber-50 border border-amber-200 rounded-sm text-xs text-amber-700">
                   <Info className="h-3.5 w-3.5 text-amber-500 shrink-0" />
                   <span className="flex-1">
@@ -1510,12 +1536,12 @@ export function ConfigBreakdownPanel({
               className={cn(
                 "grid gap-2 px-3 py-2 border-b bg-gray-50 text-xs font-medium text-gray-500",
                 activeTab === "creative"
-                  ? "grid-cols-14"
+                  ? "grid-cols-16"
                   : activeTab === "size"
-                  ? "grid-cols-15"
+                  ? "grid-cols-17"
                   : activeTab === "publisher"
-                  ? "grid-cols-14"
-                  : "grid-cols-12"
+                  ? "grid-cols-16"
+                  : "grid-cols-14"
               )}
             >
               {activeTab === "size" && (
@@ -1574,6 +1600,17 @@ export function ConfigBreakdownPanel({
               >
                 {t.dashboard.reached}
                 {renderSortIcon("reached")}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSort("wasted_qps")}
+                className={cn(
+                  "col-span-2 flex items-center gap-1 justify-end",
+                  sortKey === "wasted_qps" && "text-gray-700"
+                )}
+              >
+                Wasted QPS
+                {renderSortIcon("wasted_qps")}
               </button>
               <button
                 type="button"
@@ -1658,12 +1695,12 @@ export function ConfigBreakdownPanel({
 	                      className={cn(
 	                        'grid gap-2 px-3 py-2 text-sm items-center',
 	                        activeTab === 'creative'
-	                          ? 'grid-cols-14'
+	                          ? 'grid-cols-16'
 	                          : activeTab === 'size'
-	                          ? 'grid-cols-15'
+	                          ? 'grid-cols-17'
 	                          : activeTab === 'publisher'
-	                          ? 'grid-cols-14'
-	                          : 'grid-cols-12',
+	                          ? 'grid-cols-16'
+	                          : 'grid-cols-14',
 	                        'hover:bg-gray-50 transition-colors',
 	                        isClickable && 'cursor-pointer hover:bg-blue-50',
 	                        activeTab === 'size' && hasPendingToggle && 'bg-amber-50',
@@ -1745,6 +1782,9 @@ export function ConfigBreakdownPanel({
 	                      </div>
 	                      <div className="col-span-2 text-right text-gray-600 font-mono text-xs">
 	                        {formatNumber(asNumber(item.reached))}
+	                      </div>
+	                      <div className="col-span-2 text-right text-orange-700 font-mono text-xs font-medium">
+	                        {item.wasted_qps !== undefined ? `${formatQps(asNumber(item.wasted_qps))}/s` : '—'}
 	                      </div>
 	                      <div className="col-span-2 text-right text-gray-600 font-mono text-xs">
 	                        {formatNumber(asNumber(item.impressions))}

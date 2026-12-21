@@ -17,15 +17,38 @@ class ComparisonsRepository:
         before_snapshot_id: int,
         before_start_date: str | None,
         before_end_date: str | None,
+        *,
+        buyer_account_id: str | None = None,
+        auto_created: bool = False,
+        changes_summary: str | None = None,
     ) -> int:
         row = await pg_query_one(
             """
             INSERT INTO snapshot_comparisons
-            (billing_id, comparison_name, before_snapshot_id, before_start_date, before_end_date, status)
-            VALUES (%s, %s, %s, %s, %s, 'in_progress')
+            (
+                billing_id,
+                comparison_name,
+                before_snapshot_id,
+                before_start_date,
+                before_end_date,
+                status,
+                buyer_account_id,
+                auto_created,
+                changes_summary
+            )
+            VALUES (%s, %s, %s, %s, %s, 'in_progress', %s, %s, %s)
             RETURNING id
             """,
-            (billing_id, comparison_name, before_snapshot_id, before_start_date, before_end_date),
+            (
+                billing_id,
+                comparison_name,
+                before_snapshot_id,
+                before_start_date,
+                before_end_date,
+                buyer_account_id,
+                auto_created,
+                changes_summary,
+            ),
         )
         return row["id"] if row else 0
 
@@ -83,3 +106,129 @@ class ComparisonsRepository:
             dict(metrics, id=comparison_id),
         )
         return dict(row) if row else None
+
+    async def list_due_in_progress_comparisons(
+        self,
+        min_age_days: int = 7,
+        allowed_buyer_ids: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        conditions = [
+            "sc.status = 'in_progress'",
+            "sc.created_at <= NOW() - (%s * INTERVAL '1 day')",
+        ]
+        params: list[Any] = [min_age_days]
+
+        if allowed_buyer_ids is not None:
+            if not allowed_buyer_ids:
+                return []
+            conditions.append(
+                """
+                (
+                    sc.buyer_account_id = ANY(%s)
+                    OR (
+                        sc.buyer_account_id IS NULL
+                        AND EXISTS (
+                            SELECT 1
+                            FROM pretargeting_configs pc
+                            JOIN buyer_seats bs ON bs.bidder_id = pc.bidder_id
+                            WHERE pc.billing_id = sc.billing_id
+                              AND bs.buyer_id = ANY(%s)
+                        )
+                    )
+                )
+                """
+            )
+            params.extend([allowed_buyer_ids, allowed_buyer_ids])
+
+        where_clause = " AND ".join(conditions)
+        rows = await pg_query(
+            f"""
+            SELECT sc.*
+            FROM snapshot_comparisons sc
+            WHERE {where_clause}
+            ORDER BY sc.created_at ASC
+            """,
+            tuple(params),
+        )
+        return [dict(row) for row in rows]
+
+    async def list_completed_comparisons_for_buyer(
+        self,
+        buyer_id: str | None = None,
+        days: int = 30,
+    ) -> list[dict[str, Any]]:
+        conditions = [
+            "sc.status = 'completed'",
+            "COALESCE(sc.completed_at, sc.created_at) >= NOW() - (%s * INTERVAL '1 day')",
+        ]
+        params: list[Any] = [days]
+
+        if buyer_id:
+            conditions.append(
+                """
+                (
+                    sc.buyer_account_id = %s
+                    OR (
+                        sc.buyer_account_id IS NULL
+                        AND EXISTS (
+                            SELECT 1
+                            FROM pretargeting_configs pc
+                            JOIN buyer_seats bs ON bs.bidder_id = pc.bidder_id
+                            WHERE pc.billing_id = sc.billing_id
+                              AND bs.buyer_id = %s
+                        )
+                    )
+                )
+                """
+            )
+            params.extend([buyer_id, buyer_id])
+
+        where_clause = " AND ".join(conditions)
+        rows = await pg_query(
+            f"""
+            SELECT sc.*
+            FROM snapshot_comparisons sc
+            WHERE {where_clause}
+            ORDER BY COALESCE(sc.completed_at, sc.created_at) DESC, sc.id DESC
+            """,
+            tuple(params),
+        )
+        return [dict(row) for row in rows]
+
+    async def count_in_progress_comparisons_for_buyer(
+        self,
+        buyer_id: str | None = None,
+    ) -> int:
+        conditions = ["sc.status = 'in_progress'"]
+        params: list[Any] = []
+
+        if buyer_id:
+            conditions.append(
+                """
+                (
+                    sc.buyer_account_id = %s
+                    OR (
+                        sc.buyer_account_id IS NULL
+                        AND EXISTS (
+                            SELECT 1
+                            FROM pretargeting_configs pc
+                            JOIN buyer_seats bs ON bs.bidder_id = pc.bidder_id
+                            WHERE pc.billing_id = sc.billing_id
+                              AND bs.buyer_id = %s
+                        )
+                    )
+                )
+                """
+            )
+            params.extend([buyer_id, buyer_id])
+
+        where_clause = " AND ".join(conditions)
+        row = await pg_query_one(
+            f"""
+            SELECT COUNT(*) AS cnt
+            FROM snapshot_comparisons sc
+            WHERE {where_clause}
+            """,
+            tuple(params),
+        )
+        return int(row["cnt"]) if row and row.get("cnt") is not None else 0

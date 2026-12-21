@@ -89,6 +89,7 @@ export default function GeoQpsPage() {
         <GeoAnalysisSection
           geos={data?.pages.flatMap(page => page.geos) || []}
           seatName={seatName || undefined}
+          days={days}
         />
       )}
       {hasNextPage && <button className="mt-4 rounded border bg-white px-4 py-2 text-blue-700"

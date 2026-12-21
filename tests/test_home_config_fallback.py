@@ -61,6 +61,9 @@ async def test_home_configs_fall_back_to_30d_when_7d_empty(monkeypatch: pytest.M
     assert payload["effective_days"] == 30
     assert len(payload["configs"]) == 1
     assert payload["configs"][0]["billing_id"] == "cfg-1"
+    assert payload["configs"][0]["wasted_queries"] == 900
+    assert payload["configs"][0]["wasted_qps"] == round(900 / (30 * 86400), 3)
+    assert payload["configs"][0]["avg_qps"] == round(1200 / (30 * 86400), 3)
 
 
 @pytest.mark.asyncio

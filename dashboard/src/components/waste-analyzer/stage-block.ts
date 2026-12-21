@@ -2,7 +2,26 @@ import type { ConfigDetail } from "@/lib/api";
 
 export type BlockKind = "size" | "geo" | "publisher";
 
-export function blockChange(config: ConfigDetail, kind: BlockKind, value: string) {
+export interface PendingChangeInput {
+  billing_id: string;
+  change_type: string;
+  field_name: string;
+  value: string;
+  reason: string;
+}
+
+export interface BulkBlockSkip {
+  billing_id: string;
+  name: string;
+  reason: string;
+}
+
+export interface BulkBlockPlan {
+  stageable: PendingChangeInput[];
+  skipped: BulkBlockSkip[];
+}
+
+export function blockChange(config: ConfigDetail, kind: BlockKind, value: string): PendingChangeInput {
   if (!value.trim()) throw new Error("Missing targeting value.");
   const base = { billing_id: config.billing_id, value, reason: `QPS review · ${kind} ${value}` };
   if (kind === "size") {
@@ -30,4 +49,53 @@ export function blockChange(config: ConfigDetail, kind: BlockKind, value: string
   if (inclusive !== values.includes(value)) throw new Error("Publisher is already outside this config’s targeting.");
   if (inclusive && values.length === 1) throw new Error("Review the only included publisher on Home.");
   return { ...base, change_type: inclusive ? "remove_publisher" : "add_publisher", field_name: "publisher_targeting" };
+}
+
+export function planBulkBlock(
+  configs: ConfigDetail[],
+  kind: BlockKind,
+  value: string,
+): BulkBlockPlan {
+  const stageable: PendingChangeInput[] = [];
+  const skipped: BulkBlockSkip[] = [];
+
+  for (const config of configs) {
+    const billingId = config.billing_id || "";
+    const name = config.user_name || config.display_name || config.config_id || billingId || "Unknown config";
+
+    if (!billingId || billingId.toLowerCase() === "unknown") {
+      skipped.push({ billing_id: billingId, name, reason: "Invalid billing ID." });
+      continue;
+    }
+
+    if ((config.state || "").toUpperCase() === "SUSPENDED") {
+      skipped.push({ billing_id: billingId, name, reason: "Config is suspended." });
+      continue;
+    }
+
+    try {
+      const change = blockChange(config, kind, value);
+      const alreadyPending = (config.pending_changes ?? []).some(
+        (pending) =>
+          pending.change_type === change.change_type && pending.value === change.value,
+      );
+      if (alreadyPending) {
+        skipped.push({
+          billing_id: billingId,
+          name,
+          reason: "Already staged as a pending change.",
+        });
+        continue;
+      }
+      stageable.push(change);
+    } catch (error) {
+      skipped.push({
+        billing_id: billingId,
+        name,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  return { stageable, skipped };
 }

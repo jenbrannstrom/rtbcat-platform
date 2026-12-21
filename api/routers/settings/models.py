@@ -193,6 +193,35 @@ class ComparisonResponse(BaseModel):
     created_at: datetime
     completed_at: Optional[datetime] = None
     sizes_removed: int = 0
+    buyer_account_id: Optional[str] = None
+    auto_created: bool = False
+    changes_summary: Optional[str] = None
+
+    @field_validator("auto_created", mode="before")
+    @classmethod
+    def coerce_auto_created(cls, value):
+        return bool(value) if value is not None else False
+
+
+class ComparisonSummaryResponse(BaseModel):
+    """Seat-level QPS Reclaimed ROI summary across comparisons."""
+    buyer_id: Optional[str] = None
+    days: int = 30
+    completed_count: int = 0
+    in_progress_count: int = 0
+    total_qps_reclaimed: float = 0.0
+    wasted_qps_reclaimed: float = 0.0
+    net_qps_delta: float = 0.0
+    total_reached_queries_delta: int = 0
+    avg_waste_rate_delta_pct: Optional[float] = None
+    recent_completed: list[ComparisonResponse] = []
+
+
+class AutoCompleteComparisonsResponse(BaseModel):
+    """Result of auto-completing due in-progress comparisons."""
+    checked: int
+    completed: int
+    skipped: int
 
 
 # =============================================================================

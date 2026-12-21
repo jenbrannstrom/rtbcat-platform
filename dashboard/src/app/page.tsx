@@ -9,6 +9,7 @@ import { AccountEndpointsHeader } from "@/components/rtb/account-endpoints-heade
 import { EndpointEfficiencyPanel } from "@/components/rtb/endpoint-efficiency-panel";
 import { PretargetingConfigCard, type PretargetingConfig } from "@/components/rtb/pretargeting-config-card";
 import { RecommendedOptimizationsPanel } from "@/components/rtb/recommended-optimizations-panel";
+import { QpsReclaimedBanner } from "@/components/rtb/qps-reclaimed-banner";
 import { ConfigBreakdownPanel } from "@/components/rtb/config-breakdown-panel";
 import {
   getRTBFunnel, getSpendStats, getEndpointEfficiency,
@@ -449,12 +450,28 @@ declare global {
   }
 }
 
+interface ConfigPerformanceMetric {
+  reached: number;
+  impressions: number;
+  win_rate: number;
+  waste_rate: number;
+  wasted_queries?: number;
+  wasted_qps?: number;
+  avg_qps?: number;
+  maximum_qps?: number | null;
+  cap_utilization_pct?: number | null;
+  no_bid_queries?: number | null;
+  filtered_bids?: number | null;
+  auction_losses?: number | null;
+  render_losses?: number | null;
+}
+
 /**
  * Helper to transform API response to component props.
  */
 function transformConfigToProps(
   apiConfig: PretargetingConfigResponse,
-  performanceData?: { reached: number; impressions: number; win_rate: number; waste_rate: number },
+  performanceData?: ConfigPerformanceMetric,
   metricsDelayed = false
 ): PretargetingConfig {
   const name = apiConfig.user_name || apiConfig.display_name || `Config ${apiConfig.billing_id}`;
@@ -470,7 +487,7 @@ function transformConfigToProps(
     display_name: apiConfig.display_name,
     user_name: apiConfig.user_name,
     state: (apiConfig.state as 'ACTIVE' | 'SUSPENDED') || 'ACTIVE',
-    maximum_qps: apiConfig.maximum_qps ?? null,
+    maximum_qps: apiConfig.maximum_qps ?? performanceData?.maximum_qps ?? null,
     pending_changes_count: apiConfig.pending_changes_count ?? 0,
     formats: apiConfig.included_formats || [],
     platforms: apiConfig.included_platforms || [],
@@ -480,6 +497,14 @@ function transformConfigToProps(
     impressions,
     win_rate,
     waste_rate,
+    wasted_queries: performanceData?.wasted_queries,
+    wasted_qps: performanceData?.wasted_qps,
+    avg_qps: performanceData?.avg_qps,
+    cap_utilization_pct: performanceData?.cap_utilization_pct ?? null,
+    no_bid_queries: performanceData?.no_bid_queries ?? null,
+    filtered_bids: performanceData?.filtered_bids ?? null,
+    auction_losses: performanceData?.auction_losses ?? null,
+    render_losses: performanceData?.render_losses ?? null,
     has_performance: hasPerformance,
     metrics_delayed: metricsDelayed && !hasPerformance,
   };
@@ -674,9 +699,9 @@ function WasteAnalysisContent() {
   }, [selectedBuyerId]);
 
   // Sorting state for pretargeting configs
-  type SortColumn = 'name' | 'reached' | 'win_rate' | 'waste_rate';
+  type SortColumn = 'name' | 'reached' | 'wasted_qps' | 'win_rate' | 'waste_rate';
   type SortDirection = 'asc' | 'desc';
-  const [sortColumn, setSortColumn] = useState<SortColumn>('waste_rate');
+  const [sortColumn, setSortColumn] = useState<SortColumn>('wasted_qps');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
 
   const handleSort = useCallback((column: SortColumn) => {
@@ -1026,7 +1051,7 @@ function WasteAnalysisContent() {
   const configRequestedDays = configPerformance?.requested_days ?? days;
   const configEffectiveDays = configPerformance?.effective_days ?? days;
   const configPerformanceMap = useMemo(() => {
-    const nextMap = new Map<string, { reached: number; impressions: number; win_rate: number; waste_rate: number }>();
+    const nextMap = new Map<string, ConfigPerformanceMetric>();
     if (configPerformance?.configs) {
       for (const cfg of configPerformance.configs) {
         nextMap.set(cfg.billing_id, {
@@ -1034,6 +1059,15 @@ function WasteAnalysisContent() {
           impressions: asNumber(cfg.impressions),
           win_rate: asNumber(cfg.win_rate_pct),
           waste_rate: asNumber(cfg.waste_pct),
+          wasted_queries: cfg.wasted_queries !== undefined ? asNumber(cfg.wasted_queries) : undefined,
+          wasted_qps: cfg.wasted_qps !== undefined ? asNumber(cfg.wasted_qps) : undefined,
+          avg_qps: cfg.avg_qps !== undefined ? asNumber(cfg.avg_qps) : undefined,
+          maximum_qps: cfg.maximum_qps ?? null,
+          cap_utilization_pct: cfg.cap_utilization_pct ?? null,
+          no_bid_queries: cfg.no_bid_queries ?? null,
+          filtered_bids: cfg.filtered_bids ?? null,
+          auction_losses: cfg.auction_losses ?? null,
+          render_losses: cfg.render_losses ?? null,
         });
       }
     }
@@ -1066,6 +1100,8 @@ function WasteAnalysisContent() {
         switch (sortColumn) {
           case 'reached':
             return asNumber(item.reached);
+          case 'wasted_qps':
+            return asNumber(item.wasted_qps);
           case 'win_rate':
             return asNumber(item.win_rate);
           case 'waste_rate':
@@ -1433,6 +1469,10 @@ function WasteAnalysisContent() {
       )}
 
       {selectedBuyerId && deferredStartupQueriesReady && (
+        <QpsReclaimedBanner buyerId={selectedBuyerId} days={30} />
+      )}
+
+      {selectedBuyerId && deferredStartupQueriesReady && (
         <RecommendedOptimizationsPanel key={selectedBuyerId} days={days} onConfigSelect={setExpandedConfigId} />
       )}
 
@@ -1495,7 +1535,7 @@ function WasteAnalysisContent() {
               </button>
               <button
                 onClick={() => handleSort('reached')}
-                className="flex items-center gap-1 w-24 justify-end hover:text-gray-900"
+                className="flex items-center gap-1 w-20 justify-end hover:text-gray-900"
               >
                 {t.dashboard.reached}
                 {sortColumn === 'reached' ? (
@@ -1503,8 +1543,17 @@ function WasteAnalysisContent() {
                 ) : <ChevronsUpDown className="h-3 w-3 text-gray-400" />}
               </button>
               <button
-                onClick={() => handleSort('win_rate')}
+                onClick={() => handleSort('wasted_qps')}
                 className="flex items-center gap-1 w-24 justify-end hover:text-gray-900"
+              >
+                Wasted QPS
+                {sortColumn === 'wasted_qps' ? (
+                  sortDirection === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />
+                ) : <ChevronsUpDown className="h-3 w-3 text-gray-400" />}
+              </button>
+              <button
+                onClick={() => handleSort('win_rate')}
+                className="flex items-center gap-1 w-20 justify-end hover:text-gray-900"
               >
                 {t.dashboard.winRate}
                 {sortColumn === 'win_rate' ? (
@@ -1513,14 +1562,14 @@ function WasteAnalysisContent() {
               </button>
               <button
                 onClick={() => handleSort('waste_rate')}
-                className="flex items-center gap-1 w-24 justify-end hover:text-gray-900"
+                className="flex items-center gap-1 w-20 justify-end hover:text-gray-900"
               >
                 {t.pretargeting.waste}
                 {sortColumn === 'waste_rate' ? (
                   sortDirection === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />
                 ) : <ChevronsUpDown className="h-3 w-3 text-gray-400" />}
               </button>
-              <div className="w-8" /> {/* Spacer for expand button */}
+              <div className="w-16" /> {/* Spacer for waste bar */}
             </div>
             {visibleConfigs.map(config => (
               <div key={config.billing_id}>

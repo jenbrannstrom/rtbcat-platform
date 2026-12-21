@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from utils.country_codes import normalize_country_code
-from services.qps_rates import _safe_rate, qps_rates
+from services.qps_rates import _safe_rate, qps_rates, qps_waste_metrics
 from storage.postgres_repositories.rtb_bidstream_repo import RtbBidstreamRepository
 
 logger = logging.getLogger(__name__)
@@ -654,10 +654,15 @@ class RtbBidstreamService:
             }
 
         # Build breakdown items
+        window_seconds = max(effective_days, 1) * 86400
         breakdown = self._build_breakdown_items(
-            rows[offset:], breakdown_type, target_geo_ids, target_country_codes
+            rows[offset:],
+            breakdown_type,
+            target_geo_ids,
+            target_country_codes,
+            window_seconds=window_seconds,
         )
-        return {
+        response: dict[str, Any] = {
             "billing_id": billing_id,
             "breakdown_by": breakdown_type,
             "breakdown": breakdown,
@@ -671,6 +676,34 @@ class RtbBidstreamService:
             "requested_days": requested_days,
             "effective_days": effective_days,
         }
+
+        if breakdown_type == "publisher":
+            total_reached_fn = getattr(self._repo, "get_config_total_reached", None)
+            attributed_reached_fn = getattr(self._repo, "get_config_publisher_attributed_reached", None)
+            config_total_reached = (
+                max(int(await total_reached_fn(billing_id, effective_days, buyer_account_id) or 0), 0)
+                if callable(total_reached_fn)
+                else 0
+            )
+            attributed_reached = (
+                max(int(await attributed_reached_fn(billing_id, effective_days, buyer_account_id) or 0), 0)
+                if callable(attributed_reached_fn)
+                else sum(int(item.get("reached") or 0) for item in breakdown)
+            )
+            if config_total_reached > 0:
+                unattributed_reached = max(config_total_reached - attributed_reached, 0)
+                attribution_coverage_pct: float | None = round(
+                    min(attributed_reached / config_total_reached * 100.0, 100.0), 2
+                )
+            else:
+                unattributed_reached = 0
+                attribution_coverage_pct = None
+            response["config_total_reached"] = config_total_reached
+            response["attributed_reached"] = attributed_reached
+            response["unattributed_reached"] = unattributed_reached
+            response["attribution_coverage_pct"] = attribution_coverage_pct
+
+        return response
 
     async def _get_breakdown_rows(
         self,
@@ -726,6 +759,8 @@ class RtbBidstreamService:
         breakdown_type: str,
         target_geo_ids: list[str],
         target_country_codes: list[str],
+        *,
+        window_seconds: int | float = 7 * 86400,
     ) -> list[dict[str, Any]]:
         """Build breakdown item list with computed metrics."""
         breakdown = []
@@ -739,12 +774,15 @@ class RtbBidstreamService:
             spend_micros = row.get("total_spend_micros", 0) or 0
 
             win_rate = _safe_rate(impressions, reached)
+            waste_metrics = qps_waste_metrics(reached, impressions, window_seconds)
 
             item = {
                 **qps_rates(impressions, reached, auctions_won, bids_in_auction),
                 "name": row["name"] or "Unknown",
                 "reached": reached,
                 "impressions": impressions,
+                "wasted_queries": waste_metrics["wasted_queries"],
+                "wasted_qps": waste_metrics["wasted_qps"],
                 "win_rate": round(win_rate, 1),
                 "waste_rate": round(100 - win_rate, 1),
                 "spend_usd": round(spend_micros / 1_000_000, 2),

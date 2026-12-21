@@ -76,7 +76,8 @@ COLUMN_SYNONYMS: Dict[str, List[str]] = {
         "app name", "app_name", "appname", "application name", "app"
     ],
     "platform": [
-        "platform", "#platform", "device type", "device", "os"
+        "platform", "#platform", "device type", "device category",
+        "device", "operating system", "mobile os", "os"
     ],
     "environment": [
         "environment", "#environment", "env"
