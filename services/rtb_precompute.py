@@ -263,7 +263,7 @@ async def refresh_rtb_summaries(
                 SUM(spend_micros) AS spend_micros
             FROM {rtb_daily_src}
             WHERE metric_date BETWEEN @start_date AND @end_date
-              AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
+              AND TRIM(buyer_account_id) != ''
               AND report_type = 'buyer_spend'{buyer_clause}
             GROUP BY metric_date, COALESCE(buyer_account_id, '')
         """,
@@ -293,10 +293,9 @@ async def refresh_rtb_summaries(
                 SUM(spend_micros) AS spend_micros
             FROM {rtb_daily_src}
             WHERE metric_date BETWEEN @start_date AND @end_date
-              AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
+              AND TRIM(buyer_account_id) != ''
               AND report_type = 'buyer_spend'
-              AND platform IS NOT NULL
-              AND platform != ''{buyer_clause}
+              AND LOWER(TRIM(platform)) NOT IN ('', 'unknown'){buyer_clause}
             GROUP BY metric_date, COALESCE(buyer_account_id, ''), platform
         """,
         params=[
