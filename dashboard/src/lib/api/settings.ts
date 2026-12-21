@@ -328,13 +328,15 @@ export async function getConfigBreakdown(
   buyerId?: string,
   days: number = 7,
   sortBy: ConfigBreakdownSortBy = 'reached',
-  sortDir: ConfigBreakdownSortDir = 'desc'
+  sortDir: ConfigBreakdownSortDir = 'desc',
+  offset = 0
 ): Promise<ConfigBreakdownResponse> {
   const params = new URLSearchParams({
     by,
     days: String(days),
     sort_by: sortBy,
     sort_dir: sortDir,
+    offset: String(offset),
   });
   if (buyerId) params.set("buyer_id", buyerId);
   return fetchApi<ConfigBreakdownResponse>(

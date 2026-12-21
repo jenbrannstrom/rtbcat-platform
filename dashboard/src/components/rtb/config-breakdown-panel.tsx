@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useState, useRef, useEffect, useCallback } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMemo, useState, useRef, useEffect, useCallback } from 'react';
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   getConfigBreakdown,
   getConfigCreatives,
@@ -193,23 +193,19 @@ export function ConfigBreakdownPanel({
     [onApiLatencyMeasured],
   );
 
-  // Query for breakdown data
-  const { data, isLoading, error, refetch } = useQuery({
+  const { data: pages, isLoading, error, refetch, hasNextPage, fetchNextPage, isFetchingNextPage } = useInfiniteQuery({
     queryKey: ['config-breakdown', billing_id, activeTab, selectedBuyerId, days, sortKey, sortDir],
-    queryFn: () =>
-      getConfigBreakdown(
-        billing_id,
-        activeTab,
-        selectedBuyerId || undefined,
-        days,
-        sortKey,
-        sortDir
-      ),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) =>
+      getConfigBreakdown(billing_id, activeTab, selectedBuyerId || undefined, days, sortKey, sortDir, pageParam),
+    getNextPageParam: (last, _pages, offset) => last.breakdown.length === 50 ? offset + 50 : undefined,
     enabled: isExpanded,
-    staleTime: 30000, // Cache for 30 seconds
-    placeholderData: (previousData) =>
-      previousData?.breakdown_by === activeTab ? previousData : undefined,
+    staleTime: 30000,
   });
+  const data = useMemo(() => pages && ({
+    ...pages.pages[0],
+    breakdown: pages.pages.flatMap(page => page.breakdown),
+  }), [pages]);
 
   const { data: configDetail } = useQuery({
     queryKey: ['pretargeting-detail', billing_id],
@@ -1938,6 +1934,10 @@ export function ConfigBreakdownPanel({
               )}
             </div>
           </div>
+          {hasNextPage && (
+            <button className="mt-2 text-sm text-blue-700" disabled={isFetchingNextPage}
+              onClick={() => fetchNextPage()}>{isFetchingNextPage ? t.common.loading : "Load more"}</button>
+          )}
           {/* Publisher block input */}
           {activeTab === 'publisher' && (
             <div className="mt-2 rounded-lg border bg-white px-3 py-2">

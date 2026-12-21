@@ -8,6 +8,7 @@ import { HelpLink } from "@/components/docs/help-link";
 import { AccountEndpointsHeader } from "@/components/rtb/account-endpoints-header";
 import { EndpointEfficiencyPanel } from "@/components/rtb/endpoint-efficiency-panel";
 import { PretargetingConfigCard, type PretargetingConfig } from "@/components/rtb/pretargeting-config-card";
+import { RecommendedOptimizationsPanel } from "@/components/rtb/recommended-optimizations-panel";
 import { ConfigBreakdownPanel } from "@/components/rtb/config-breakdown-panel";
 import {
   getRTBFunnel, getSpendStats, getEndpointEfficiency,
@@ -1431,7 +1432,9 @@ function WasteAnalysisContent() {
         </div>
       )}
 
-      {/* Recommended Optimizations Panel (disabled; see ROADMAP) */}
+      {selectedBuyerId && deferredStartupQueriesReady && (
+        <RecommendedOptimizationsPanel key={selectedBuyerId} days={days} onConfigSelect={setExpandedConfigId} />
+      )}
 
       {/* Pretargeting Configs Section */}
       <section>

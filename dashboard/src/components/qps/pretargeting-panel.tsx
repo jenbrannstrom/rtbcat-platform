@@ -1,5 +1,6 @@
 'use client';
 
+import { useAccount } from "@/contexts/account-context";
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, Settings, ChevronDown, ChevronUp, Copy, Check, Globe, LayoutGrid, Video, Image, FileText } from 'lucide-react';
@@ -204,9 +205,11 @@ function ConfigCard({ config, index }: { config: PretargetingConfig; index: numb
 
 export function PretargetingPanel({ days = 7 }: PretargetingPanelProps) {
   const { t } = useTranslation();
+  const { selectedBuyerId } = useAccount();
   const { data, isLoading, error } = useQuery({
-    queryKey: ['pretargeting-recommendations', days],
-    queryFn: () => getPretargetingRecommendations(days),
+    queryKey: ['pretargeting-recommendations', days, selectedBuyerId],
+    queryFn: () => getPretargetingRecommendations(days, 10, selectedBuyerId || undefined),
+    enabled: !!selectedBuyerId,
   });
 
   if (isLoading) {

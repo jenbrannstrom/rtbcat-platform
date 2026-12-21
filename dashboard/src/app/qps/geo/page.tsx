@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { GeoAnalysisSection } from "@/components/waste-analyzer";
-import { getRTBFunnel, getSeats } from "@/lib/api";
+import { getRTBGeos, getSeats } from "@/lib/api";
 import { useAccount } from "@/contexts/account-context";
 import { useTranslation } from "@/contexts/i18n-context";
 import { HelpLink } from "@/components/docs/help-link";
@@ -36,9 +36,14 @@ export default function GeoQpsPage() {
     }
   }, [selectedBuyerId, seats, setSelectedBuyerId]);
 
-  const { data: funnel, isLoading } = useQuery({
-    queryKey: ["rtb-funnel", days, selectedBuyerId],
-    queryFn: () => getRTBFunnel(days, selectedBuyerId || undefined),
+  const { data, isLoading, error, hasNextPage, fetchNextPage, isFetchingNextPage } = useInfiniteQuery({
+    queryKey: ["qps-geos", days, selectedBuyerId],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => getRTBGeos(100, days, selectedBuyerId || undefined, pageParam),
+    getNextPageParam: (last, _pages, offset) => {
+      const next = offset + last.geos.length;
+      return last.geos.length && next < last.count ? next : undefined;
+    },
     enabled: !!selectedBuyerId,
   });
 
@@ -72,6 +77,7 @@ export default function GeoQpsPage() {
         </select>
       </div>
 
+      {error && <p role="alert">{error.message}</p>}
       {isLoading ? (
         <div className="bg-white rounded-xl border border-gray-200 p-6">
           <div className="animate-pulse space-y-4">
@@ -81,10 +87,14 @@ export default function GeoQpsPage() {
         </div>
       ) : (
         <GeoAnalysisSection
-          geos={funnel?.geos || []}
+          geos={data?.pages.flatMap(page => page.geos) || []}
           seatName={seatName || undefined}
         />
       )}
+      {hasNextPage && <button className="mt-4 rounded border bg-white px-4 py-2 text-blue-700"
+        disabled={isFetchingNextPage} onClick={() => fetchNextPage()}>
+        {isFetchingNextPage ? t.common.loading : `Load more (${data?.pages[0].count} total)`}
+      </button>}
     </div>
   );
 }

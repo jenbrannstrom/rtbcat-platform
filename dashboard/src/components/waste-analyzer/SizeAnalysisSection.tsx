@@ -1,5 +1,6 @@
 "use client";
 
+import { BlockInConfig } from "./BlockInConfig";
 import { useState, useCallback } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
@@ -33,7 +34,7 @@ function SizeBar({
   const { t } = useTranslation();
   const requestsWidth = maxRequests > 0 ? (requests / maxRequests * 100) : 0;
   const impressionsWidth = requests > 0 ? (impressions / requests * requestsWidth) : 0;
-  const utilization = requests > 0 ? (impressions / requests * 100) : 0;
+  const utilization = requests > 0 ? Math.min(100, impressions / requests * 100) : 0;
 
   return (
     <div className="flex items-center gap-4 py-2">
@@ -82,7 +83,7 @@ export function SizeAnalysisSection({ days, buyerId }: SizeAnalysisSectionProps)
   const { t } = useTranslation();
   const importHref = toBuyerScopedPath("/import", selectedBuyerId);
   const [copiedSizes, setCopiedSizes] = useState(false);
-  const MIN_VISIBLE_WASTED_QPS = 0.01;
+
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['size-coverage', days, buyerId],
@@ -93,15 +94,14 @@ export function SizeAnalysisSection({ days, buyerId }: SizeAnalysisSectionProps)
   const gaps = data?.gaps || [];
   const noCreativeRows = gaps
     .map((g) => {
-      const daily = g.daily_estimate || g.queries_received || 0;
+      const daily = g.daily_estimate || (g.queries_received || 0) / Math.max(days, 1);
       return {
         size: g.size,
         reached: g.queries_received || 0,
-        impressions: 0,
-        wastedQps: daily / 86400,
+        impressions: g.impressions_won ?? 0,
+        wastedQps: Math.max(0, daily - (g.impressions_won ?? 0) / Math.max(days, 1)) / 86400,
       };
     })
-    .filter((row) => row.wastedQps >= MIN_VISIBLE_WASTED_QPS)
     .sort((a, b) => b.wastedQps - a.wastedQps);
 
   const copyBlockSizes = useCallback(() => {
@@ -159,7 +159,7 @@ export function SizeAnalysisSection({ days, buyerId }: SizeAnalysisSectionProps)
     ...gaps.map(g => ({
       size: g.size,
       format: g.format,
-      impressions: 0,
+      impressions: g.impressions_won ?? 0,
       spend_usd: 0,
       creative_count: 0,
       ctr_pct: 0,
@@ -169,7 +169,7 @@ export function SizeAnalysisSection({ days, buyerId }: SizeAnalysisSectionProps)
   ].sort((a, b) => b.requests - a.requests);
 
   const maxRequests = Math.max(...allSizes.map(s => s.requests), 1);
-  const sizesWithoutCreativeCount = gaps.length;
+
 
   return (
     <div className="bg-white rounded-xl border border-gray-200 p-6">
@@ -213,7 +213,7 @@ export function SizeAnalysisSection({ days, buyerId }: SizeAnalysisSectionProps)
                 <div className="w-24 text-right">{t.wasteAnalysis.winRate}</div>
                 <div className="w-16 text-right">{t.wasteAnalysis.creatives}</div>
               </div>
-              {allSizes.slice(0, 15).map((s) => (
+              {allSizes.map((s) => (
                 <SizeBar
                   key={s.size}
                   size={s.size}
@@ -241,8 +241,7 @@ export function SizeAnalysisSection({ days, buyerId }: SizeAnalysisSectionProps)
               )}
             </div>
             <p className="text-xs text-gray-500 mb-3">
-              {t.wasteAnalysis.materialWasteOnlyHint
-                .replace("{threshold}", MIN_VISIBLE_WASTED_QPS.toFixed(2))}
+              Staging removes a size from an existing include list. Review changes on Home before applying.
             </p>
             <div className="border rounded-lg overflow-hidden">
               <div className="grid grid-cols-4 gap-2 px-3 py-2 text-xs font-medium text-gray-500 bg-gray-50 border-b">
@@ -254,14 +253,14 @@ export function SizeAnalysisSection({ days, buyerId }: SizeAnalysisSectionProps)
               <div className="max-h-64 overflow-y-auto">
                 {noCreativeRows.length === 0 && (
                   <div className="px-3 py-3 text-sm text-gray-400">
-                    {sizesWithoutCreativeCount > 0
-                      ? t.wasteAnalysis.noMaterialWasteDetected.replace("{threshold}", MIN_VISIBLE_WASTED_QPS.toFixed(2))
-                      : t.wasteAnalysis.noGapsDetected}
+                    {t.wasteAnalysis.noGapsDetected}
                   </div>
                 )}
                 {noCreativeRows.map((row) => (
                   <div key={row.size} className="grid grid-cols-4 gap-2 px-3 py-2 text-sm border-b last:border-b-0">
-                    <div className="font-mono text-gray-800">{row.size}</div>
+                    <div className="text-gray-800"><span className="font-mono">{row.size}</span>
+                      <BlockInConfig kind="size" value={row.size} />
+                    </div>
                     <div className="text-right text-gray-700">{formatNumber(row.reached)}</div>
                     <div className="text-right text-gray-700">{formatNumber(row.impressions)}</div>
                     <div className="text-right text-red-700">{row.wastedQps.toFixed(2)}</div>

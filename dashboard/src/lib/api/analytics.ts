@@ -120,6 +120,7 @@ export async function importPerformanceData(
 // =============================================================================
 
 export interface SizeGap {
+  impressions_won?: number;
   size: string;
   format: string;
   queries_received: number;
@@ -347,7 +348,14 @@ export interface RTBFunnelSummary {
   waste_rate?: number;
 }
 
-export interface PublisherPerformance {
+interface DeliveryRates {
+  delivery_win_rate_pct?: number;
+  auction_win_rate_pct?: number | null;
+  qps_waste_pct?: number;
+  avg_qps?: number;
+}
+
+export interface PublisherPerformance extends DeliveryRates {
   publisher_id: string;
   publisher_name: string;
   bid_requests?: number;
@@ -361,7 +369,8 @@ export interface PublisherPerformance {
   bid_rate?: number;
 }
 
-export interface GeoPerformance {
+export interface GeoPerformance extends DeliveryRates {
+  country_code?: string;
   country: string;
   bids?: number;
   reached_queries: number;
@@ -520,18 +529,22 @@ export async function getRTBFunnel(
 }
 
 export async function getRTBPublishers(
-  limit: number = 30
+  limit: number = 30, days = 7, buyerId?: string, offset = 0
 ): Promise<{ publishers: PublisherPerformance[]; count: number }> {
+  const params = new URLSearchParams({ limit: String(limit), days: String(days), offset: String(offset) });
+  if (buyerId) params.set("buyer_id", buyerId);
   return fetchApi<{ publishers: PublisherPerformance[]; count: number }>(
-    `/analytics/rtb-funnel/publishers?limit=${limit}`
+    `/analytics/rtb-funnel/publishers?${params}`
   );
 }
 
 export async function getRTBGeos(
-  limit: number = 30
+  limit: number = 30, days = 7, buyerId?: string, offset = 0
 ): Promise<{ geos: GeoPerformance[]; count: number }> {
+  const params = new URLSearchParams({ limit: String(limit), days: String(days), offset: String(offset) });
+  if (buyerId) params.set("buyer_id", buyerId);
   return fetchApi<{ geos: GeoPerformance[]; count: number }>(
-    `/analytics/rtb-funnel/geos?limit=${limit}`
+    `/analytics/rtb-funnel/geos?${params}`
   );
 }
 
@@ -721,9 +734,11 @@ export async function resolveRecommendation(
 
 export async function getPretargetingRecommendations(
   days: number = 7,
-  maxConfigs: number = 10
+  maxConfigs: number = 10, buyerId?: string
 ): Promise<PretargetingResponse> {
+  const params = new URLSearchParams({ days: String(days), max_configs: String(maxConfigs) });
+  if (buyerId) params.set("buyer_id", buyerId);
   return fetchApi<PretargetingResponse>(
-    `/analytics/pretargeting-recommendations?days=${days}&max_configs=${maxConfigs}`
+    `/analytics/pretargeting-recommendations?${params}`
   );
 }

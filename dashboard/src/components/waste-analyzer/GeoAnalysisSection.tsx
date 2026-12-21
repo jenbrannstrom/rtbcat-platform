@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { BlockInConfig } from "./BlockInConfig";
 import Link from "next/link";
 import { Globe, Upload, ArrowRight, ArrowUp, ArrowDown, ChevronsUpDown } from "lucide-react";
 import type { GeoPerformance } from "@/lib/api";
@@ -122,8 +123,8 @@ export function GeoAnalysisSection({ geos, seatName }: GeoAnalysisSectionProps) 
         bVal = asNumber(b.bids);
         break;
       case "win_rate":
-        aVal = asNumber(a.win_rate);
-        bVal = asNumber(b.win_rate);
+        aVal = asNumber(a.auction_win_rate_pct);
+        bVal = asNumber(b.auction_win_rate_pct);
         break;
       case "wins":
       default:
@@ -137,15 +138,12 @@ export function GeoAnalysisSection({ geos, seatName }: GeoAnalysisSectionProps) 
     return 0;
   });
 
-  const displayGeos = sortedGeos.slice(0, 15);
+  const displayGeos = sortedGeos;
   const totalReached = geos.reduce((sum, g) => sum + asNumber(g.reached_queries), 0);
-  const totalBids = geos.reduce((sum, g) => sum + asNumber(g.bids), 0);
-  const totalWins = geos.reduce((sum, g) => sum + asNumber(g.auctions_won ?? g.impressions), 0);
-  const overallWinRate = totalBids > 0
-    ? Math.min(100, totalWins / totalBids * 100)
-    : totalReached > 0
-    ? Math.min(100, totalWins / totalReached * 100)
-    : 0;
+  const totalWins = geos.reduce((sum, g) => sum + asNumber(g.auctions_won), 0);
+  const auctions = geos.reduce((sum, g) => sum + asNumber(g.bids_in_auction), 0);
+  const overallWinRate = auctions > 0 && geos.every(g => g.bids_in_auction != null)
+    ? Math.min(100, totalWins / auctions * 100).toFixed(1) + "%" : "—";
 
   return (
     <div className="bg-white rounded-xl border border-gray-200 p-6">
@@ -170,7 +168,7 @@ export function GeoAnalysisSection({ geos, seatName }: GeoAnalysisSectionProps) 
             {t.wasteAnalysis.wins} <span className="ml-1 font-semibold text-gray-900">{formatNumber(totalWins)}</span>
           </div>
           <div className="px-3 py-1 bg-gray-50 rounded-sm border">
-            {t.wasteAnalysis.winRate} <span className="ml-1 font-semibold text-gray-900">{overallWinRate.toFixed(1)}%</span>
+            Auction win <span className="ml-1 font-semibold text-gray-900">{overallWinRate}</span>
           </div>
         </div>
       </div>
@@ -202,23 +200,21 @@ export function GeoAnalysisSection({ geos, seatName }: GeoAnalysisSectionProps) 
               </th>
               <th className="text-right py-2 font-medium text-gray-600">
                 <button onClick={() => handleSort("win_rate")} className="inline-flex items-center gap-1 hover:text-gray-900">
-                  {t.wasteAnalysis.winRate} {getSortIcon("win_rate")}
+                  Auction win {getSortIcon("win_rate")}
                 </button>
               </th>
+              <th className="text-right">QPS waste</th>
+              <th className="text-right">Action</th>
             </tr>
           </thead>
           <tbody>
-            {displayGeos.map((geo, index) => {
+            {displayGeos.map((geo) => {
               const wins = asNumber(geo.auctions_won ?? geo.impressions);
-              const safeWinRate = Math.min(100, Math.max(0, asNumber(geo.win_rate)));
-              const isLow = safeWinRate < 50 && wins > 0;
-              const isTop = index === 0;
+              const safeWinRate = Math.min(100, Math.max(0, asNumber(geo.auction_win_rate_pct)));
               return (
               <tr key={geo.country} className="border-b border-gray-100 last:border-0">
                 <td className="py-2">
                   <span className="font-medium text-gray-900">
-                    {isTop && "🏆 "}
-                    {isLow && !isTop && "⚠️ "}
                     {geo.country}
                   </span>
                 </td>
@@ -229,8 +225,11 @@ export function GeoAnalysisSection({ geos, seatName }: GeoAnalysisSectionProps) 
                   "py-2 text-right font-medium",
                   safeWinRate < 30 ? "text-red-600" : safeWinRate >= 60 ? "text-green-600" : "text-gray-900"
                 )}>
-                  {safeWinRate.toFixed(1)}%
+                  {geo.auction_win_rate_pct == null ? "—" : safeWinRate.toFixed(1) + "%"}
                 </td>
+                <td className="text-right">{geo.qps_waste_pct == null || !asNumber(geo.reached_queries)
+                  ? "—" : asNumber(geo.qps_waste_pct).toFixed(2) + "%"}</td>
+                <td className="text-right"><BlockInConfig kind="geo" value={geo.country_code || geo.country} /></td>
               </tr>
             )})}
           </tbody>

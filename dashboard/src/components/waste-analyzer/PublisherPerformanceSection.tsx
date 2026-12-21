@@ -1,7 +1,9 @@
 "use client";
 
+import { useState } from "react";
+import { BlockInConfig } from "./BlockInConfig";
 import Link from "next/link";
-import { BarChart3, Upload, ArrowRight, Trophy, AlertCircle, TrendingUp, Ban } from "lucide-react";
+import { BarChart3, Upload, ArrowRight } from "lucide-react";
 import type { PublisherPerformance } from "@/lib/api";
 import { useAccount } from "@/contexts/account-context";
 import { useTranslation } from "@/contexts/i18n-context";
@@ -31,6 +33,7 @@ export function PublisherPerformanceSection({ publishers, seatName }: PublisherP
   const { selectedBuyerId } = useAccount();
   const { t } = useTranslation();
   const importHref = toBuyerScopedPath("/import", selectedBuyerId);
+  const [search, setSearch] = useState("");
   const hasPublisherData = publishers && publishers.length > 0;
   const hasSpendData = publishers.some((pub) => pub.spend_usd !== undefined && pub.spend_usd !== null);
 
@@ -88,16 +91,17 @@ export function PublisherPerformanceSection({ publishers, seatName }: PublisherP
     );
   }
 
-  // Categorize publishers by win rate
-  const highWinRate = publishers.filter((p) => asNumber(p.win_rate) >= 40 && asNumber(p.impressions) > 0);
-  const moderateWinRate = publishers.filter(
-    (p) => asNumber(p.win_rate) >= 20 && asNumber(p.win_rate) < 40 && asNumber(p.impressions) > 0
-  );
-  const lowWinRate = publishers.filter((p) => asNumber(p.win_rate) < 20 && asNumber(p.impressions) > 0);
-  const blockedTrafficThreshold = 100000;
-  const blocked = publishers.filter(
-    (p) => p.reached_queries === 0 && (p.bid_requests ?? 0) > blockedTrafficThreshold
-  );
+  const rows = publishers.filter(p => `${p.publisher_name} ${p.publisher_id}`.toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((a, b) => asNumber(b.reached_queries) - asNumber(a.reached_queries));
+  const rate = (p: PublisherPerformance) => asNumber(p.delivery_win_rate_pct ?? p.win_rate);
+  const delivered = rows.filter(p => asNumber(p.impressions) > 0 && asNumber(p.reached_queries) > 0);
+  const groups: [string, PublisherPerformance[]][] = [
+    ["Zero-Win / 100% Waste", rows.filter(p => asNumber(p.reached_queries) > 0 && asNumber(p.impressions) === 0)],
+    ["Delivery below 20%", delivered.filter(p => rate(p) < 20)],
+    ["Delivery 20–40%", delivered.filter(p => rate(p) >= 20 && rate(p) < 40)],
+    ["Delivery 40% and above", delivered.filter(p => rate(p) >= 40)],
+    ["No reached queries", rows.filter(p => !asNumber(p.reached_queries))],
+  ];
 
   return (
     <div className="bg-white rounded-xl border border-gray-200 p-6">
@@ -122,124 +126,32 @@ export function PublisherPerformanceSection({ publishers, seatName }: PublisherP
         </div>
       </div>
 
-      <div className="space-y-6">
-        {/* High Win Rate */}
-        {highWinRate.length > 0 && (
-          <div>
-            <div className="flex items-center gap-2 text-sm font-medium text-green-700 mb-2">
-              <Trophy className="h-4 w-4" />
-              {t.wasteAnalysis.highWinRateBucket.replace("{count}", String(highWinRate.length))}
-            </div>
-            <div className="bg-green-50 rounded-lg p-3">
-              <div className="space-y-2">
-                {highWinRate.slice(0, 5).map(pub => (
-                  <div key={pub.publisher_id} className="flex items-center justify-between text-sm">
-                    <span className="text-green-800 truncate max-w-[300px]" title={pub.publisher_name}>
-                      {pub.publisher_name}
-                    </span>
-                    <div className="flex items-center gap-4">
-                      {hasSpendData && (
-                        <span className="text-green-600">{formatSpendUsd(pub.spend_usd)} {t.campaigns.spend}</span>
-                      )}
-                      <span className="text-green-600">{formatNumber(asNumber(pub.impressions))} {t.wasteAnalysis.imprShort}</span>
-                      <span className="font-medium text-green-700">{asNumber(pub.win_rate).toFixed(1)}% {t.wasteAnalysis.winShort}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Moderate Win Rate */}
-        {moderateWinRate.length > 0 && (
-          <div>
-            <div className="flex items-center gap-2 text-sm font-medium text-yellow-700 mb-2">
-              <AlertCircle className="h-4 w-4" />
-              {t.wasteAnalysis.moderateWinRateBucket.replace("{count}", String(moderateWinRate.length))}
-            </div>
-            <div className="bg-yellow-50 rounded-lg p-3">
-              <div className="space-y-2">
-                {moderateWinRate.slice(0, 5).map(pub => (
-                  <div key={pub.publisher_id} className="flex items-center justify-between text-sm">
-                    <span className="text-yellow-800 truncate max-w-[300px]" title={pub.publisher_name}>
-                      {pub.publisher_name}
-                    </span>
-                    <div className="flex items-center gap-4">
-                      {hasSpendData && (
-                        <span className="text-yellow-600">{formatSpendUsd(pub.spend_usd)} {t.campaigns.spend}</span>
-                      )}
-                      <span className="text-yellow-600">{formatNumber(asNumber(pub.impressions))} {t.wasteAnalysis.imprShort}</span>
-                      <span className="font-medium text-yellow-700">{asNumber(pub.win_rate).toFixed(1)}% {t.wasteAnalysis.winShort}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Low Win Rate */}
-        {lowWinRate.length > 0 && (
-          <div>
-            <div className="flex items-center gap-2 text-sm font-medium text-orange-700 mb-2">
-              <TrendingUp className="h-4 w-4" />
-              {t.wasteAnalysis.lowWinRateBucket.replace("{count}", String(lowWinRate.length))}
-            </div>
-            <div className="bg-orange-50 rounded-lg p-3">
-              <div className="space-y-2">
-                {lowWinRate.slice(0, 5).map(pub => (
-                  <div key={pub.publisher_id} className="flex items-center justify-between text-sm">
-                    <span className="text-orange-800 truncate max-w-[300px]" title={pub.publisher_name}>
-                      {pub.publisher_name}
-                    </span>
-                    <div className="flex items-center gap-4">
-                      {hasSpendData && (
-                        <span className="text-orange-600">{formatSpendUsd(pub.spend_usd)} {t.campaigns.spend}</span>
-                      )}
-                      <span className="text-orange-600">{formatNumber(asNumber(pub.impressions))} {t.wasteAnalysis.imprShort}</span>
-                      <span className="font-medium text-orange-700">{asNumber(pub.win_rate).toFixed(1)}% {t.wasteAnalysis.winShort}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Blocked Publishers */}
-        {blocked.length > 0 && (
-          <div>
-            <div className="flex items-center gap-2 text-sm font-medium text-red-700 mb-2">
-              <Ban className="h-4 w-4" />
-              {t.wasteAnalysis.potentiallyBlockedBucket
-                .replace("{threshold}", formatNumber(blockedTrafficThreshold))
-                .replace("{count}", String(blocked.length))}
-            </div>
-            <div className="bg-red-50 rounded-lg p-3">
-              <div className="flex flex-wrap gap-2">
-                {blocked.slice(0, 10).map(pub => (
-                  <span
-                    key={pub.publisher_id}
-                    className="px-2 py-1 bg-red-100 text-red-800 rounded-sm text-xs"
-                    title={t.wasteAnalysis.bidRequestsTitle.replace("{count}", formatNumber(pub.bid_requests ?? 0))}
-                  >
-                    {pub.publisher_name.length > 25 ? pub.publisher_name.slice(0, 25) + '...' : pub.publisher_name}
-                  </span>
-                ))}
-              </div>
-              <p className="text-xs text-red-600 mt-2">
-                {t.wasteAnalysis.blockedPublishersHint}
-              </p>
-            </div>
-          </div>
-        )}
-        {blocked.length === 0 && (
-          <div className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-700">
-            {t.wasteAnalysis.noHighVolumeBlockedPublishers}
-          </div>
-        )}
-      </div>
+      <input type="search" className="mb-4 w-full rounded border p-2 text-sm" placeholder="Search loaded publishers by name or ID"
+        aria-label="Search publishers" value={search} onChange={event => setSearch(event.target.value)} />
+      {groups.map(([label, items]) => items.length > 0 && (
+        <section key={label} className="mb-6 overflow-x-auto">
+          <h4 className="font-medium mb-2">{label} · {items.length}</h4>
+          <table className="w-full text-right text-sm tabular-nums">
+            <thead className="text-xs text-gray-500"><tr>
+              <th className="text-left">Publisher</th><th>Reached ↓</th><th>Avg QPS</th>
+              <th>Impressions</th><th>Delivery</th>{hasSpendData && <th>Spend</th>}<th>Action</th>
+            </tr></thead>
+            <tbody>{items.map(pub => (
+              <tr key={pub.publisher_id} className="border-b border-gray-100">
+                <td className="text-left py-2 max-w-60 truncate" title={pub.publisher_name}>
+                  {pub.publisher_name}<div className="text-xs text-gray-500">{pub.publisher_id}</div>
+                </td>
+                <td>{asNumber(pub.reached_queries).toLocaleString()}</td>
+                <td>{pub.avg_qps == null ? "—" : asNumber(pub.avg_qps).toFixed(3)}</td>
+                <td>{formatNumber(asNumber(pub.impressions))}</td>
+                <td>{asNumber(pub.reached_queries) ? rate(pub).toFixed(2) + "%" : "—"}</td>
+                {hasSpendData && <td>{formatSpendUsd(pub.spend_usd)}</td>}
+                <td>{asNumber(pub.reached_queries) > 0 && <BlockInConfig kind="publisher" value={pub.publisher_id} />}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </section>
+      ))}
     </div>
   );
 }

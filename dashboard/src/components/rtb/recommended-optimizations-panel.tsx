@@ -1,29 +1,25 @@
 'use client';
 
 import { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   Target,
   AlertTriangle,
   TrendingDown,
   Lightbulb,
-  ChevronDown,
-  Check,
   X,
   ExternalLink,
   Copy,
   CheckCircle,
-  Loader2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { AIControlSettings, useAIControlMode } from './ai-control-settings';
+import Link from 'next/link';
+import { toBuyerScopedPath } from '@/lib/buyer-routes';
 import { useAccount } from '@/contexts/account-context';
 import { useTranslation } from '@/contexts/i18n-context';
 import {
-  getPretargetingConfigs,
   getQPSSizeCoverage,
   getRTBFunnelConfigs,
-  createPendingChange,
   type PretargetingRecommendation,
   type SizeGap,
   type ConfigPerformanceItem,
@@ -43,21 +39,16 @@ function formatNumber(n: number): string {
 // Individual recommendation card
 function RecommendationCard({
   recommendation,
-  configs,
-  onApprove,
+  onConfigSelect,
   onDismiss,
-  isApplying,
 }: {
   recommendation: PretargetingRecommendation;
-  configs: { billing_id: string; name: string }[];
-  onApprove: (billingId: string) => void;
+  onConfigSelect?: (billingId: string) => void;
   onDismiss: () => void;
-  isApplying: boolean;
 }) {
+  const { selectedBuyerId } = useAccount();
   const { t } = useTranslation();
   const [showDetails, setShowDetails] = useState(false);
-  const [selectedConfig, setSelectedConfig] = useState<string>('');
-  const [showConfigDropdown, setShowConfigDropdown] = useState(false);
   const [copied, setCopied] = useState(false);
 
   // Determine icon and color based on type
@@ -109,12 +100,6 @@ function RecommendationCard({
     }
   };
 
-  const handleApply = () => {
-    if (selectedConfig) {
-      onApprove(selectedConfig);
-    }
-  };
-
   return (
     <div className={cn('border rounded-lg', styles.borderColor, styles.bgColor)}>
       <div className="p-4">
@@ -160,62 +145,14 @@ function RecommendationCard({
               {showDetails ? t.pretargeting.recommendationsHideDetails : t.pretargeting.recommendationsShowDetails}
             </button>
 
-            {recommendation.type === 'size_mismatch' && (
-              <div className="relative">
-                <button
-                  onClick={() => setShowConfigDropdown(!showConfigDropdown)}
-                  className="flex items-center gap-1 px-3 py-1.5 text-sm font-medium bg-white border border-gray-300 rounded-sm hover:bg-gray-50"
-                >
-                  {t.pretargeting.recommendationsApplyTo}
-                  <ChevronDown className="h-3 w-3" />
-                </button>
-                {showConfigDropdown && (
-                  <div className="absolute right-0 mt-1 w-64 bg-white border border-gray-200 rounded-lg shadow-lg z-10">
-                    <div className="p-2 border-b text-xs text-gray-500">
-                      {t.pretargeting.recommendationsSelectConfigToApplySizeFilter}
-                    </div>
-                    <div className="max-h-48 overflow-y-auto">
-                      {configs.map((config) => (
-                        <button
-                          key={config.billing_id}
-                          onClick={() => {
-                            setSelectedConfig(config.billing_id);
-                            setShowConfigDropdown(false);
-                          }}
-                          className={cn(
-                            'w-full text-left px-3 py-2 text-sm hover:bg-gray-50',
-                            selectedConfig === config.billing_id && 'bg-blue-50 text-blue-700'
-                          )}
-                        >
-                          <div className="font-medium truncate">{config.name}</div>
-                          <div className="text-xs text-gray-500 font-mono">
-                            {config.billing_id}
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+            {recommendation.data?.billing_id ? (
+              <button className="text-sm font-medium text-blue-700"
+                onClick={() => onConfigSelect?.(recommendation.data!.billing_id!)}>Review config</button>
+            ) : (
+              <Link className="text-sm font-medium text-blue-700" href={toBuyerScopedPath("/qps/size", selectedBuyerId)}>
+                Review sizes
+              </Link>
             )}
-
-            <button
-              onClick={handleApply}
-              disabled={!selectedConfig || isApplying}
-              className={cn(
-                'flex items-center gap-1 px-3 py-1.5 text-sm font-medium rounded-sm transition-colors',
-                selectedConfig
-                  ? 'bg-green-600 text-white hover:bg-green-700'
-                  : 'bg-gray-200 text-gray-400 cursor-not-allowed'
-              )}
-            >
-              {isApplying ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Check className="h-4 w-4" />
-              )}
-              {t.pretargeting.recommendationsApprove}
-            </button>
 
             <button
               onClick={onDismiss}
@@ -290,26 +227,25 @@ function RecommendationCard({
 
 export function RecommendedOptimizationsPanel({
   days = 7,
+  onConfigSelect,
 }: RecommendedOptimizationsPanelProps) {
   const { t } = useTranslation();
-  const enabled = process.env.NEXT_PUBLIC_ENABLE_RECOMMENDED_OPTIMIZATIONS === 'true';
-  const aiMode = useAIControlMode();
+  const enabled = process.env.NEXT_PUBLIC_ENABLE_RECOMMENDED_OPTIMIZATIONS !== 'false';
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
-  const queryClient = useQueryClient();
   const { selectedBuyerId: buyerId } = useAccount();
 
   // Fetch size coverage to generate size mismatch recommendations
   const { data: sizeCoverage, isLoading: sizeLoading } = useQuery({
     queryKey: ['size-coverage', days, buyerId],
     queryFn: () => getQPSSizeCoverage(days, undefined, buyerId || undefined),
-    enabled: enabled && aiMode !== 'manual',
+    enabled: enabled && !!buyerId,
   });
 
   // Fetch config performance for underperforming recommendations (filtered by selected buyer)
   const { data: configPerformance, isLoading: configPerfLoading } = useQuery({
     queryKey: ['rtb-funnel-configs', days, buyerId],
     queryFn: () => getRTBFunnelConfigs(days, buyerId || undefined),
-    enabled: enabled && aiMode !== 'manual',
+    enabled: enabled && !!buyerId,
   });
 
   const recsLoading = sizeLoading || configPerfLoading;
@@ -324,7 +260,7 @@ export function RecommendedOptimizationsPanel({
     );
     if (highPriorityGaps.length > 0) {
       const totalQps = highPriorityGaps.reduce(
-        (sum: number, g: SizeGap) => sum + (g.daily_estimate || g.queries_received),
+        (sum: number, g: SizeGap) => sum + (g.daily_estimate || g.queries_received / Math.max(days, 1)),
         0
       );
       recommendations.push({
@@ -336,7 +272,6 @@ export function RecommendedOptimizationsPanel({
           t.pretargeting.recommendationsSizeMismatchReasoning,
         estimated_savings: {
           qps_per_day: totalQps,
-          usd_per_month: Math.round(totalQps * 0.002 * 30), // Rough estimate
         },
         data: {
           sizes: highPriorityGaps.map((g: SizeGap) => g.size),
@@ -347,9 +282,9 @@ export function RecommendedOptimizationsPanel({
 
   // Config underperforming recommendations
   if (configPerformance?.configs && configPerformance.configs.length > 0) {
-    const avgWinRate =
-      configPerformance.configs.reduce((sum: number, c: ConfigPerformanceItem) => sum + (c.win_rate_pct || 0), 0) /
-      configPerformance.configs.length;
+    const reached = configPerformance.configs.reduce((sum, c) => sum + Number(c.reached), 0);
+    const impressions = configPerformance.configs.reduce((sum, c) => sum + Number(c.impressions), 0);
+    const avgWinRate = reached ? Math.min(100, 100 * impressions / reached) : 0;
     const underperforming = configPerformance.configs.filter(
       (c: ConfigPerformanceItem) => c.win_rate_pct < avgWinRate * 0.7 && c.reached > 1000
     );
@@ -380,11 +315,11 @@ export function RecommendedOptimizationsPanel({
   if (sizeCoverage?.gaps) {
     const opportunities = sizeCoverage.gaps.filter(
       (g: SizeGap) =>
-        g.recommendation === 'CONSIDER_ADDING_CREATIVE' && (g.daily_estimate || g.queries_received) > 5000
+        g.recommendation === 'CONSIDER_ADDING_CREATIVE' && (g.daily_estimate || g.queries_received / Math.max(days, 1)) > 5000
     );
     if (opportunities.length > 0) {
       const topOpp = opportunities[0];
-      const dailyQps = topOpp.daily_estimate || topOpp.queries_received;
+      const dailyQps = topOpp.daily_estimate || topOpp.queries_received / Math.max(days, 1);
       recommendations.push({
         id: 'opportunity-size-1',
         type: 'opportunity',
@@ -400,48 +335,8 @@ export function RecommendedOptimizationsPanel({
     }
   }
 
-  // Fetch configs for the dropdown
-  const { data: configs } = useQuery({
-    queryKey: ['pretargeting-configs', buyerId],
-    queryFn: () => getPretargetingConfigs({ buyer_id: buyerId || undefined }),
-    enabled,
-  });
-
-  // Mutation to apply recommendation
-  const applyMutation = useMutation({
-    mutationFn: async ({
-      billingId,
-      recommendation,
-    }: {
-      billingId: string;
-      recommendation: PretargetingRecommendation;
-    }) => {
-      // Create pending changes for each size to block
-      if (recommendation.type === 'size_mismatch' && recommendation.data?.sizes) {
-        for (const size of recommendation.data.sizes) {
-          await createPendingChange({
-            billing_id: billingId,
-            change_type: 'remove_size',
-            field_name: 'included_sizes',
-            value: size,
-            reason: `AI recommendation: ${recommendation.title}`,
-          });
-        }
-      }
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['pretargeting-detail'] });
-      queryClient.invalidateQueries({ queryKey: ['pretargeting-recommendations'] });
-    },
-  });
-
   const handleDismiss = (id: string) => {
     setDismissedIds((prev) => new Set([...prev, id]));
-  };
-
-  const handleApprove = (billingId: string, recommendation: PretargetingRecommendation) => {
-    applyMutation.mutate({ billingId, recommendation });
-    handleDismiss(recommendation.id);
   };
 
   // Filter out dismissed recommendations
@@ -450,30 +345,6 @@ export function RecommendedOptimizationsPanel({
   if (!enabled) {
     return null;
   }
-
-  // In manual mode, show minimal UI
-  if (aiMode === 'manual') {
-    return (
-      <div className="bg-white border border-gray-200 rounded-xl p-6">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2">
-            <Target className="h-5 w-5 text-gray-400" />
-            <h3 className="font-semibold text-gray-900">{t.pretargeting.recommendationsPanelTitle}</h3>
-          </div>
-          <AIControlSettings compact />
-        </div>
-        <div className="text-center py-8 text-gray-500">
-          <p>{t.pretargeting.recommendationsManualModeDisabled}</p>
-          <p className="text-sm mt-1">{t.pretargeting.recommendationsManualModeHint}</p>
-        </div>
-      </div>
-    );
-  }
-
-  const configOptions = (configs || []).map((c) => ({
-    billing_id: c.billing_id || c.config_id,
-    name: c.user_name || c.display_name || t.pretargeting.recommendationsConfigFallbackName.replace('{id}', String(c.billing_id || c.config_id)),
-  }));
 
   // Hide panel entirely when no recommendations and not loading
   if (!recsLoading && visibleRecs.length === 0) {
@@ -492,7 +363,6 @@ export function RecommendedOptimizationsPanel({
             </span>
           )}
         </div>
-        <AIControlSettings compact />
       </div>
 
       {recsLoading ? (
@@ -510,19 +380,13 @@ export function RecommendedOptimizationsPanel({
             <RecommendationCard
               key={rec.id}
               recommendation={{ ...rec, id: rec.id || `rec-${index}` }}
-              configs={configOptions}
-              onApprove={(billingId) => handleApprove(billingId, rec)}
+              onConfigSelect={onConfigSelect}
               onDismiss={() => handleDismiss(rec.id || `rec-${index}`)}
-              isApplying={applyMutation.isPending}
             />
           ))}
         </div>
       )}
 
-      {/* AI Control Settings (expanded) */}
-      <div className="mt-6 pt-4 border-t border-gray-200">
-        <AIControlSettings onModeChange={() => {}} />
-      </div>
     </div>
   );
 }

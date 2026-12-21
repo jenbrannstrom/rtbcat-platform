@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   getSnapshots,
   createSnapshot,
+  createComparison,
   getComparisons,
   completeComparison,
   rollbackSnapshot,
@@ -49,7 +50,8 @@ function formatCurrency(n: number): string {
 }
 
 function formatDate(dateStr: string, locale?: string): string {
-  const date = new Date(dateStr);
+  if (!dateStr) return "—";
+  const date = new Date(dateStr.length === 10 ? dateStr + "T00:00:00" : dateStr);
   return date.toLocaleDateString(locale, {
     month: 'short',
     day: 'numeric',
@@ -352,6 +354,14 @@ export function SnapshotComparisonPanel({ billing_id, configName }: SnapshotComp
     },
   });
 
+  const startComparison = useMutation({
+    mutationFn: (snapshot: PretargetingSnapshot) => createComparison({
+      billing_id, comparison_name: snapshot.snapshot_name || `Snapshot #${snapshot.id}`,
+      before_snapshot_id: snapshot.id,
+    }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["comparisons", billing_id] }),
+  });
+
   const restoreExecuteMutation = useMutation({
     mutationFn: async () => {
       if (!restoreSnapshot) throw new Error(t.pretargeting.snapshotPanelNoSnapshotSelected);
@@ -491,7 +501,15 @@ export function SnapshotComparisonPanel({ billing_id, configName }: SnapshotComp
             ) : snapshots && snapshots.length > 0 ? (
               <div className="space-y-2">
                 {snapshots.map((snapshot) => (
-                  <SnapshotCard key={snapshot.id} snapshot={snapshot} onRestore={handleOpenRestore} />
+                  <div key={snapshot.id}>
+                    <SnapshotCard snapshot={snapshot} onRestore={handleOpenRestore} />
+                    <div className="flex justify-between text-xs p-2">
+                      <span>{snapshot.avg_qps != null && `${snapshot.avg_qps.toFixed(3)} QPS · ${snapshot.waste_rate_pct?.toFixed(2) ?? "—"}% waste`}</span>
+                      <button className="text-blue-700" disabled={startComparison.isPending ||
+                        comparisons?.some(c => c.before_snapshot_id === snapshot.id && c.status === "in_progress")}
+                        onClick={() => startComparison.mutate(snapshot)}>Start 7-day comparison</button>
+                    </div>
+                  </div>
                 ))}
               </div>
             ) : (
@@ -501,6 +519,7 @@ export function SnapshotComparisonPanel({ billing_id, configName }: SnapshotComp
             )}
           </div>
 
+          {startComparison.error && <p role="alert">{startComparison.error.message}</p>}
           {/* Comparisons List */}
           <div>
             <div className="text-sm font-medium text-gray-700 mb-2 flex items-center gap-2">

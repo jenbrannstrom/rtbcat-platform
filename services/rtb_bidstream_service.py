@@ -11,6 +11,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Optional
 
+from utils.country_codes import normalize_country_code
 from services.qps_rates import _safe_rate, qps_rates
 from storage.postgres_repositories.rtb_bidstream_repo import RtbBidstreamRepository
 
@@ -365,6 +366,7 @@ class RtbBidstreamService:
 
             geos.append({
                 "country": row["country"],
+                "country_code": normalize_country_code(row["country"]),
                 "reached_queries": reached,
                 **qps_rates(imps, reached, row.get("auctions_won"), row.get("bids_in_auction")),
                 "bid_win_rate_pct": round(_safe_rate(row.get("auctions_won"), bids), 2) if bids else None,
@@ -1046,6 +1048,7 @@ class RtbBidstreamService:
 
             countries.append({
                 "country": row["country"],
+                "country_code": normalize_country_code(row["country"]),
                 "reached": reached,
                 "impressions": imps,
                 "clicks": row["clicks"] or 0,
@@ -1183,6 +1186,7 @@ class RtbBidstreamService:
 
             geos.append({
                 "country": row["country"],
+                "country_code": normalize_country_code(row["country"]),
                 "reached_queries": reached,
                 **qps_rates(imps, reached, row.get("auctions_won"), row.get("bids_in_auction")),
                 "bid_win_rate_pct": round(_safe_rate(row.get("auctions_won"), bids), 2) if bids else None,

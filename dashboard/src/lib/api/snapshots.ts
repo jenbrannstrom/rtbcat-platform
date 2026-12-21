@@ -11,6 +11,9 @@ export interface PretargetingSnapshot {
   included_sizes: string | null;
   included_geos: string | null;
   excluded_geos: string | null;
+  total_reached_queries?: number;
+  avg_qps?: number | null;
+  waste_rate_pct?: number | null;
   total_impressions: number;
   total_clicks: number;
   total_spend_usd: number;
@@ -103,8 +106,8 @@ export async function createComparison(params: {
   billing_id: string;
   comparison_name: string;
   before_snapshot_id: number;
-  before_start_date: string;
-  before_end_date: string;
+  before_start_date?: string;
+  before_end_date?: string;
 }): Promise<SnapshotComparison> {
   return fetchApi<SnapshotComparison>("/settings/pretargeting/comparison", {
     method: "POST",
