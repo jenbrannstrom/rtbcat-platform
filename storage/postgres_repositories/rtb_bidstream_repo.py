@@ -44,7 +44,7 @@ class RtbBidstreamRepository:
         params: Optional[list] = None,
     ) -> int:
         """Get row count for a precompute table within date range."""
-        where_clauses = ["metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')"]
+        where_clauses = ["metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE"]
         query_params: list = [days]
 
         if filters:
@@ -72,7 +72,7 @@ class RtbBidstreamRepository:
         buyer_id: Optional[str] = None,
     ) -> Optional[dict[str, Any]]:
         """Get aggregated funnel metrics from rtb_funnel_daily."""
-        where = ["metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')"]
+        where = ["metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE"]
         params: list = [days]
 
         if buyer_id:
@@ -102,10 +102,11 @@ class RtbBidstreamRepository:
         days: int,
         buyer_id: Optional[str] = None,
         limit: int = 10,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         """Get publisher breakdown from rtb_publisher_daily."""
         where = [
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
             "publisher_id != ''",
         ]
         params: list = [days]
@@ -115,12 +116,15 @@ class RtbBidstreamRepository:
             params.append(buyer_id)
 
         params.append(limit)
+        if offset:
+            params.append(offset)
 
         return await pg_query(
             f"""
             SELECT
                 publisher_id,
-                publisher_name,
+                MAX(publisher_name) AS publisher_name,
+                COUNT(DISTINCT metric_date) AS days_with_data,
                 SUM(reached_queries) as reached,
                 SUM(impressions) as impressions,
                 SUM(bids) as total_bids,
@@ -138,9 +142,9 @@ class RtbBidstreamRepository:
                 SUM(bid_requests) as bid_requests
             FROM rtb_publisher_daily
             WHERE {" AND ".join(where)}
-            GROUP BY publisher_id, publisher_name
-            ORDER BY SUM(reached_queries) DESC
-            LIMIT %s
+            GROUP BY publisher_id
+            ORDER BY SUM(reached_queries) DESC, publisher_id
+            LIMIT %s {"OFFSET %s" if offset else ""}
             """,
             tuple(params),
         )
@@ -152,7 +156,7 @@ class RtbBidstreamRepository:
     ) -> int:
         """Get distinct publisher count."""
         where = [
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
             "publisher_id != ''",
         ]
         params: list = [days]
@@ -180,10 +184,11 @@ class RtbBidstreamRepository:
         days: int,
         buyer_id: Optional[str] = None,
         limit: int = 10,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         """Get geo breakdown from rtb_geo_daily."""
         where = [
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
             "country != ''",
         ]
         params: list = [days]
@@ -193,11 +198,14 @@ class RtbBidstreamRepository:
             params.append(buyer_id)
 
         params.append(limit)
+        if offset:
+            params.append(offset)
 
         return await pg_query(
             f"""
             SELECT
                 country,
+                COUNT(DISTINCT metric_date) AS days_with_data,
                 SUM(reached_queries) as reached,
                 SUM(impressions) as impressions,
                 SUM(bids) as total_bids,
@@ -207,8 +215,8 @@ class RtbBidstreamRepository:
             FROM rtb_geo_daily
             WHERE {" AND ".join(where)}
             GROUP BY country
-            ORDER BY SUM(reached_queries) DESC
-            LIMIT %s
+            ORDER BY SUM(reached_queries) DESC, country
+            LIMIT %s {"OFFSET %s" if offset else ""}
             """,
             tuple(params),
         )
@@ -220,7 +228,7 @@ class RtbBidstreamRepository:
     ) -> int:
         """Get distinct country count."""
         where = [
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
             "country != ''",
         ]
         params: list = [days]
@@ -251,7 +259,7 @@ class RtbBidstreamRepository:
     ) -> list[dict[str, Any]]:
         """Get creative win-rate breakdown from rtb_app_creative_daily."""
         where = [
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
             "creative_id != ''",
         ]
         params: list = [days]
@@ -284,7 +292,7 @@ class RtbBidstreamRepository:
     ) -> int:
         """Get distinct creative count from rtb_app_creative_daily."""
         where = [
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
             "creative_id != ''",
         ]
         params: list = [days]
@@ -315,7 +323,7 @@ class RtbBidstreamRepository:
 
         where = [
             "creative_id = ANY(%s)",
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
             "creative_id IS NOT NULL",
             "creative_id != ''",
         ]
@@ -348,7 +356,7 @@ class RtbBidstreamRepository:
         valid_billing_ids: Optional[list[str]] = None,
     ) -> list[dict[str, Any]]:
         """Get config performance by billing_id and size from pretarg_size_daily."""
-        where = ["metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')"]
+        where = ["metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE"]
         params: list = [days]
 
         if buyer_id:
@@ -387,7 +395,7 @@ class RtbBidstreamRepository:
         if not await self.table_exists("fact_delivery_daily"):
             return []
 
-        where = ["metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')"]
+        where = ["metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE"]
         params: list = [days]
 
         if buyer_id:
@@ -460,7 +468,7 @@ class RtbBidstreamRepository:
         if await self.table_exists("fact_delivery_daily"):
             primary_where = [
                 "billing_id = %s",
-                "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+                "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
                 "country != ''",
                 "data_scope = 'billing'",
             ]
@@ -500,7 +508,7 @@ class RtbBidstreamRepository:
 
         fallback_where = [
             "billing_id = %s",
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
             "country IS NOT NULL",
             "country != ''",
         ]
@@ -547,7 +555,7 @@ class RtbBidstreamRepository:
         if await self.table_exists("fact_delivery_daily"):
             primary_where = [
                 "billing_id = %s",
-                "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+                "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
                 "publisher_id != ''",
                 "data_scope = 'billing'",
             ]
@@ -588,7 +596,7 @@ class RtbBidstreamRepository:
 
         fallback_where = [
             "billing_id = %s",
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
             "publisher_id IS NOT NULL",
             "publisher_id != ''",
         ]
@@ -629,7 +637,7 @@ class RtbBidstreamRepository:
         """Get creative breakdown for a specific config with language info."""
         where = [
             "d.billing_id = %s",
-            "d.metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "d.metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
         ]
         params: list = [billing_id, days]
 
@@ -678,7 +686,7 @@ class RtbBidstreamRepository:
         """Get size breakdown for a specific config."""
         where = [
             "billing_id = %s",
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
         ]
         params: list = [billing_id, days]
 
@@ -722,7 +730,7 @@ class RtbBidstreamRepository:
         """Get distinct creative IDs for a config."""
         where = [
             "billing_id = %s",
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
             "creative_id IS NOT NULL",
             "creative_id != ''",
         ]
@@ -874,7 +882,7 @@ class RtbBidstreamRepository:
         """Get app summary from rtb_app_daily."""
         where = [
             "app_name = %s",
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
         ]
         params: list = [app_name, days]
 
@@ -912,7 +920,7 @@ class RtbBidstreamRepository:
         """Get distinct creative count for an app."""
         where = [
             "app_name = %s",
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
         ]
         params: list = [app_name, days]
 
@@ -943,7 +951,7 @@ class RtbBidstreamRepository:
         """Get distinct country count for an app."""
         where = [
             "app_name = %s",
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
         ]
         params: list = [app_name, days]
 
@@ -974,7 +982,7 @@ class RtbBidstreamRepository:
         """Get size breakdown for an app."""
         where = [
             "app_name = %s",
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
         ]
         params: list = [app_name, days]
 
@@ -1012,7 +1020,7 @@ class RtbBidstreamRepository:
         """Get country breakdown for an app."""
         where = [
             "app_name = %s",
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
         ]
         params: list = [app_name, days]
 
@@ -1050,7 +1058,7 @@ class RtbBidstreamRepository:
         """Get creative breakdown for an app."""
         where = [
             "app_name = %s",
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
         ]
         params: list = [app_name, days]
 
@@ -1095,7 +1103,7 @@ class RtbBidstreamRepository:
 
         where = [
             "creative_id = ANY(%s)",
-            "metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')",
+            "metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE",
         ]
         params: list = [creative_ids, days]
         if buyer_id:

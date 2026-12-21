@@ -63,6 +63,7 @@ async def get_rtb_bidstream(
 @router.get("/analytics/rtb-funnel/publishers", tags=["RTB Analytics"])
 async def get_rtb_publishers(
     limit: int = Query(30, ge=1, le=100),
+    offset: int = Query(0, ge=0),
     days: int = Query(7, ge=1, le=90),
     buyer_id: Optional[str] = Query(None, description="Filter by buyer seat ID"),
     store=Depends(get_store),
@@ -76,7 +77,7 @@ async def get_rtb_publishers(
     try:
         resolved_buyer_id = await resolve_buyer_id(buyer_id, store=store, user=user)
         svc = get_rtb_bidstream_service()
-        return await svc.get_publishers(days=days, limit=limit, buyer_id=resolved_buyer_id)
+        return await svc.get_publishers(days=days, limit=limit, offset=offset, buyer_id=resolved_buyer_id)
     except HTTPException:
         raise
     except Exception as e:
@@ -87,6 +88,7 @@ async def get_rtb_publishers(
 @router.get("/analytics/rtb-funnel/geos", tags=["RTB Analytics"])
 async def get_rtb_geos(
     limit: int = Query(30, ge=1, le=100),
+    offset: int = Query(0, ge=0),
     days: int = Query(7, ge=1, le=90),
     buyer_id: Optional[str] = Query(None, description="Filter by buyer seat ID"),
     store=Depends(get_store),
@@ -100,7 +102,7 @@ async def get_rtb_geos(
     try:
         resolved_buyer_id = await resolve_buyer_id(buyer_id, store=store, user=user)
         svc = get_rtb_bidstream_service()
-        return await svc.get_geos(days=days, limit=limit, buyer_id=resolved_buyer_id)
+        return await svc.get_geos(days=days, limit=limit, offset=offset, buyer_id=resolved_buyer_id)
     except HTTPException:
         raise
     except Exception as e:
@@ -149,6 +151,8 @@ async def get_config_breakdown(
     by: str = Query("size", pattern="^(size|geo|publisher|creative)$"),
     days: int = Query(7, ge=1, le=30),
     buyer_id: Optional[str] = Query(None, description="Filter by buyer seat ID"),
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     sort_by: str = Query("reached", pattern="^(reached|spend|impressions|win_rate|name)$"),
     sort_dir: str = Query("desc", pattern="^(asc|desc)$"),
     store=Depends(get_store),
@@ -173,6 +177,7 @@ async def get_config_breakdown(
             by,
             days,
             resolved_buyer_id,
+            limit=limit, offset=offset,
             sort_by=sort_by,
             sort_dir=sort_dir,
         )

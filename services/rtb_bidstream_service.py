@@ -11,6 +11,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Optional
 
+from services.qps_rates import _safe_rate, qps_rates
 from storage.postgres_repositories.rtb_bidstream_repo import RtbBidstreamRepository
 
 logger = logging.getLogger(__name__)
@@ -170,6 +171,7 @@ class RtbBidstreamService:
                     "total_reached_queries": 0,
                     "total_impressions": 0,
                     "total_bids": 0,
+                    **qps_rates(0, 0),
                     "win_rate": 0,
                     "waste_rate": 100,
                 },
@@ -196,14 +198,10 @@ class RtbBidstreamService:
         total_reached = funnel_row["total_reached"] or 0 if funnel_row else 0
         total_impressions = funnel_row["total_impressions"] or 0 if funnel_row else 0
         total_bids = funnel_row["total_bids"] or 0 if funnel_row else 0
-        total_successful = funnel_row["total_successful_responses"] or 0 if funnel_row else 0
-        total_bid_requests = funnel_row["total_bid_requests"] or 0 if funnel_row else 0
 
         effective_reached = total_reached
-        if effective_reached == 0:
-            effective_reached = total_successful or total_bid_requests
 
-        win_rate = (total_impressions / effective_reached * 100) if effective_reached > 0 else 0
+        win_rate = _safe_rate(total_impressions, effective_reached)
         waste_rate = 100 - win_rate
 
         # Get publisher breakdown
@@ -235,6 +233,7 @@ class RtbBidstreamService:
         return {
             "has_data": effective_reached > 0,
             "funnel": {
+                **qps_rates(total_impressions, effective_reached),
                 "total_reached_queries": effective_reached,
                 "total_impressions": total_impressions,
                 "total_bids": total_bids,
@@ -269,6 +268,7 @@ class RtbBidstreamService:
         days: int,
         limit: int = 30,
         buyer_id: Optional[str] = None,
+        offset: int = 0,
     ) -> dict[str, Any]:
         """Get publisher performance breakdown."""
         buyer_filters = ["buyer_account_id = %s"] if buyer_id else None
@@ -285,7 +285,7 @@ class RtbBidstreamService:
                 "precompute_status": {"rtb_publisher_daily": status.to_dict()},
             }
 
-        rows = await self._repo.get_publisher_breakdown(days, buyer_id, limit)
+        rows = await self._repo.get_publisher_breakdown(days, buyer_id, limit, offset=offset)
         count = await self._repo.get_publisher_count(days, buyer_id)
 
         publishers = []
@@ -294,8 +294,8 @@ class RtbBidstreamService:
             imps = row["total_impressions"] if "total_impressions" in row else row.get("impressions", 0) or 0
             bids = row["total_bids"] or 0
             spend_micros = row.get("spend_micros") or 0
-            win_rate = (imps / reached * 100) if reached > 0 else 0
-            bid_rate = (bids / reached * 100) if reached > 0 else 0
+            win_rate = _safe_rate(imps, reached)
+            bid_rate = _safe_rate(bids, reached)
 
             pub_name = self._normalize_publisher_name(
                 row.get("publisher_name"), row["publisher_id"]
@@ -305,6 +305,9 @@ class RtbBidstreamService:
                 "publisher_id": row["publisher_id"],
                 "publisher_name": pub_name,
                 "reached_queries": reached,
+                **qps_rates(imps, reached, row.get("auctions_won"), row.get("bids_in_auction")),
+                "bid_win_rate_pct": round(_safe_rate(row.get("auctions_won"), bids), 2) if bids else None,
+                "avg_qps": float(reached) / (86400 * max(1, row.get("days_with_data") or 1)),
                 "impressions": imps,
                 "bids": bids,
                 "win_rate": round(win_rate, 2),
@@ -329,6 +332,7 @@ class RtbBidstreamService:
         days: int,
         limit: int = 30,
         buyer_id: Optional[str] = None,
+        offset: int = 0,
     ) -> dict[str, Any]:
         """Get geographic performance breakdown."""
         buyer_filters = ["buyer_account_id = %s"] if buyer_id else None
@@ -345,7 +349,7 @@ class RtbBidstreamService:
                 "precompute_status": {"rtb_geo_daily": status.to_dict()},
             }
 
-        rows = await self._repo.get_geo_breakdown(days, buyer_id, limit)
+        rows = await self._repo.get_geo_breakdown(days, buyer_id, limit, offset=offset)
         count = await self._repo.get_country_count(days, buyer_id)
 
         geos = []
@@ -353,12 +357,15 @@ class RtbBidstreamService:
             reached = row["reached"] or 0
             imps = row["impressions"] or 0
             bids = row["total_bids"] or 0
-            win_rate = (imps / reached * 100) if reached > 0 else 0
-            bid_rate = (bids / reached * 100) if reached > 0 else 0
+            win_rate = _safe_rate(imps, reached)
+            bid_rate = _safe_rate(bids, reached)
 
             geos.append({
                 "country": row["country"],
                 "reached_queries": reached,
+                **qps_rates(imps, reached, row.get("auctions_won"), row.get("bids_in_auction")),
+                "bid_win_rate_pct": round(_safe_rate(row.get("auctions_won"), bids), 2) if bids else None,
+                "avg_qps": float(reached) / (86400 * max(1, row.get("days_with_data") or 1)),
                 "impressions": imps,
                 "bids": bids,
                 "win_rate": round(win_rate, 2),
@@ -434,7 +441,7 @@ class RtbBidstreamService:
             creative_id = row.get("creative_id")
             reached = row.get("reached") or 0
             impressions = row.get("impressions") or 0
-            win_rate = (impressions / reached * 100) if reached > 0 else 0.0
+            win_rate = _safe_rate(impressions, reached)
             waste_pct = 100 - win_rate
 
             if win_rate >= 50:
@@ -452,6 +459,7 @@ class RtbBidstreamService:
                 "reached": reached,
                 "bids": bids_by_creative.get(creative_id, 0),
                 "impressions": impressions,
+                **qps_rates(impressions, reached),
                 "win_rate_pct": round(win_rate, 1),
                 "waste_pct": round(waste_pct, 1),
                 "status": status_label,
@@ -504,6 +512,8 @@ class RtbBidstreamService:
         buyer_account_id: Optional[str] = None,
         sort_by: str = "reached",
         sort_dir: str = "desc",
+        limit: int = 50,
+        offset: int = 0,
     ) -> dict[str, Any]:
         """Get detailed breakdown for a specific config."""
         table_map = {
@@ -578,7 +588,7 @@ class RtbBidstreamService:
             billing_id,
             days,
             buyer_account_id,
-            sort_by=sort_by,
+            limit=limit + offset, sort_by=sort_by,
             sort_dir=sort_dir,
         )
 
@@ -591,7 +601,7 @@ class RtbBidstreamService:
                 billing_id,
                 fallback_days,
                 buyer_account_id,
-                sort_by=sort_by,
+                limit=limit + offset, sort_by=sort_by,
                 sort_dir=sort_dir,
             )
             if fallback_rows:
@@ -623,12 +633,14 @@ class RtbBidstreamService:
 
         # Build breakdown items
         breakdown = self._build_breakdown_items(
-            rows, breakdown_type, target_geo_ids, target_country_codes
+            rows[offset:], breakdown_type, target_geo_ids, target_country_codes
         )
         return {
             "billing_id": billing_id,
             "breakdown_by": breakdown_type,
             "breakdown": breakdown,
+            "offset": offset,
+            "limit": limit,
             "is_aggregate": False,
             "has_funnel_metrics": any(item.get("bids_in_auction", 0) > 0 for item in breakdown),
             "data_state": "degraded" if fallback_applied else "healthy",
@@ -646,23 +658,24 @@ class RtbBidstreamService:
         buyer_account_id: Optional[str],
         sort_by: str = "reached",
         sort_dir: str = "desc",
+        limit: int = 50,
     ) -> list[dict[str, Any]]:
         """Fetch breakdown rows from appropriate table."""
         if breakdown_type == "geo":
             return await self._repo.get_config_breakdown_geo(
-                billing_id, days, buyer_account_id, sort_by=sort_by, sort_dir=sort_dir
+                billing_id, days, buyer_account_id, limit, sort_by=sort_by, sort_dir=sort_dir
             )
         elif breakdown_type == "publisher":
             return await self._repo.get_config_breakdown_publisher(
-                billing_id, days, buyer_account_id, sort_by=sort_by, sort_dir=sort_dir
+                billing_id, days, buyer_account_id, limit, sort_by=sort_by, sort_dir=sort_dir
             )
         elif breakdown_type == "creative":
             return await self._repo.get_config_breakdown_creative(
-                billing_id, days, buyer_account_id, sort_by=sort_by, sort_dir=sort_dir
+                billing_id, days, buyer_account_id, limit, sort_by=sort_by, sort_dir=sort_dir
             )
         else:  # size
             return await self._repo.get_config_breakdown_size(
-                billing_id, days, buyer_account_id, sort_by=sort_by, sort_dir=sort_dir
+                billing_id, days, buyer_account_id, limit, sort_by=sort_by, sort_dir=sort_dir
             )
 
     async def _get_config_target_countries(
@@ -703,15 +716,10 @@ class RtbBidstreamService:
             auctions_won = row.get("total_auctions_won", 0) or 0
             spend_micros = row.get("total_spend_micros", 0) or 0
 
-            # Calculate win rate
-            if bids_in_auction > 0:
-                win_rate = (auctions_won / bids_in_auction * 100)
-            elif reached > 0:
-                win_rate = (impressions / reached * 100)
-            else:
-                win_rate = 0
+            win_rate = _safe_rate(impressions, reached)
 
             item = {
+                **qps_rates(impressions, reached, auctions_won, bids_in_auction),
                 "name": row["name"] or "Unknown",
                 "reached": reached,
                 "impressions": impressions,
@@ -908,7 +916,7 @@ class RtbBidstreamService:
         summary_row = await self._repo.get_app_summary(app_name, days, billing_id, buyer_id)
         total_reached = summary_row["total_reached"] or 0 if summary_row else 0
         total_impressions = summary_row["total_impressions"] or 0 if summary_row else 0
-        win_rate = (total_impressions / total_reached * 100) if total_reached > 0 else 0
+        win_rate = _safe_rate(total_impressions, total_reached)
 
         # Get counts
         creative_count = await self._repo.get_app_creative_count(
@@ -995,7 +1003,7 @@ class RtbBidstreamService:
         for row in rows:
             reached = row["reached"] or 0
             imps = row["impressions"] or 0
-            size_win_rate = (imps / reached * 100) if reached > 0 else 0
+            size_win_rate = _safe_rate(imps, reached)
             is_wasteful = size_win_rate < (overall_win_rate * 0.5) and reached > 10000
 
             sizes.append({
@@ -1007,7 +1015,7 @@ class RtbBidstreamService:
                 "spend_usd": (row["spend_micros"] or 0) / 1_000_000,
                 "win_rate": round(size_win_rate, 1),
                 "waste_pct": round(100 - size_win_rate, 1),
-                "pct_of_traffic": round(reached / total_reached * 100, 1) if total_reached > 0 else 0,
+                "pct_of_traffic": round(_safe_rate(reached, total_reached), 1),
                 "is_wasteful": is_wasteful,
             })
         return sizes
@@ -1028,7 +1036,7 @@ class RtbBidstreamService:
         for row in rows:
             reached = row["reached"] or 0
             imps = row["impressions"] or 0
-            country_win_rate = (imps / reached * 100) if reached > 0 else 0
+            country_win_rate = _safe_rate(imps, reached)
 
             countries.append({
                 "country": row["country"],
@@ -1037,7 +1045,7 @@ class RtbBidstreamService:
                 "clicks": row["clicks"] or 0,
                 "spend_usd": (row["spend_micros"] or 0) / 1_000_000,
                 "win_rate": round(country_win_rate, 1),
-                "pct_of_traffic": round(reached / total_reached * 100, 1) if total_reached > 0 else 0,
+                "pct_of_traffic": round(_safe_rate(reached, total_reached), 1),
             })
         return countries
 
@@ -1057,7 +1065,7 @@ class RtbBidstreamService:
         for row in rows:
             reached = row["reached"] or 0
             imps = row["impressions"] or 0
-            creative_win_rate = (imps / reached * 100) if reached > 0 else 0
+            creative_win_rate = _safe_rate(imps, reached)
 
             creatives.append({
                 "creative_id": row["creative_id"],
@@ -1068,7 +1076,7 @@ class RtbBidstreamService:
                 "clicks": row["clicks"] or 0,
                 "spend_usd": (row["spend_micros"] or 0) / 1_000_000,
                 "win_rate": round(creative_win_rate, 1),
-                "pct_of_traffic": round(reached / total_reached * 100, 1) if total_reached > 0 else 0,
+                "pct_of_traffic": round(_safe_rate(reached, total_reached), 1),
             })
         return creatives
 
@@ -1103,7 +1111,7 @@ class RtbBidstreamService:
                     "reason": row["filtering_reason"],
                     "bids_filtered": bids,
                     "bids_passed": passed,
-                    "pct_of_filtered": round(bids / total_filtered_bids * 100, 1) if total_filtered_bids > 0 else 0,
+                    "pct_of_filtered": round(_safe_rate(bids, total_filtered_bids), 1),
                     "opportunity_cost_usd": (row["opportunity_cost_micros"] or 0) / 1_000_000,
                 })
             return result
@@ -1127,14 +1135,12 @@ class RtbBidstreamService:
         publishers = []
         for row in rows:
             reached = row["reached"] or 0
-            if reached == 0:
-                reached = (row.get("successful_responses") or 0) or (row.get("bid_requests") or 0)
 
             imps = row["impressions"] or 0
             bids = row["total_bids"] or 0
             wins = row.get("auctions_won") or 0
             spend_micros = row.get("spend_micros") or 0
-            win_rate = (imps / reached * 100) if reached > 0 else 0
+            win_rate = _safe_rate(imps, reached)
 
             pub_name = self._normalize_publisher_name(
                 row.get("publisher_name"), row["publisher_id"]
@@ -1144,6 +1150,9 @@ class RtbBidstreamService:
                 "publisher_id": row["publisher_id"],
                 "publisher_name": pub_name,
                 "reached_queries": reached,
+                **qps_rates(imps, reached, row.get("auctions_won"), row.get("bids_in_auction")),
+                "bid_win_rate_pct": round(_safe_rate(row.get("auctions_won"), bids), 2) if bids else None,
+                "avg_qps": float(reached) / (86400 * max(1, row.get("days_with_data") or 1)),
                 "bids": bids,
                 "impressions": imps,
                 "auctions_won": wins,
@@ -1160,17 +1169,18 @@ class RtbBidstreamService:
         geos = []
         for row in rows:
             reached = row["reached"] or 0
-            if reached == 0:
-                reached = (row.get("successful_responses") or 0) or (row.get("bid_requests") or 0)
 
             imps = row["impressions"] or 0
             bids = row["total_bids"] or 0
             wins = row.get("auctions_won") or 0
-            win_rate = (imps / reached * 100) if reached > 0 else 0
+            win_rate = _safe_rate(imps, reached)
 
             geos.append({
                 "country": row["country"],
                 "reached_queries": reached,
+                **qps_rates(imps, reached, row.get("auctions_won"), row.get("bids_in_auction")),
+                "bid_win_rate_pct": round(_safe_rate(row.get("auctions_won"), bids), 2) if bids else None,
+                "avg_qps": float(reached) / (86400 * max(1, row.get("days_with_data") or 1)),
                 "bids": bids,
                 "impressions": imps,
                 "auctions_won": wins,

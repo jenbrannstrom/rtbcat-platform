@@ -8,7 +8,7 @@ from storage.postgres_repositories.home_repo import HomeAnalyticsRepository
 
 
 @pytest.mark.asyncio
-async def test_get_config_rows_uses_sql_limit_and_window_totals_for_buyer_scope(
+async def test_get_config_rows_returns_all_with_window_totals_for_buyer_scope(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured: dict[str, object] = {}
@@ -28,12 +28,12 @@ async def test_get_config_rows_uses_sql_limit_and_window_totals_for_buyer_scope(
     assert "WITH GROUPED AS" in sql_upper
     assert "SUM(TOTAL_REACHED) OVER () AS OVERALL_TOTAL_REACHED" in sql_upper
     assert "SUM(TOTAL_IMPRESSIONS) OVER () AS OVERALL_TOTAL_IMPRESSIONS" in sql_upper
-    assert "LIMIT 20" in sql_upper
+    assert "LIMIT 20" not in sql_upper
     assert captured["params"] == (expected_start, expected_end, "buyer-1")
 
 
 @pytest.mark.asyncio
-async def test_get_config_rows_uses_sql_limit_and_window_totals_for_global_scope(
+async def test_get_config_rows_returns_all_with_window_totals_for_global_scope(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured: dict[str, object] = {}
@@ -51,7 +51,7 @@ async def test_get_config_rows_uses_sql_limit_and_window_totals_for_global_scope
     assert rows == []
     sql_upper = str(captured["sql"]).upper()
     assert "WITH GROUPED AS" in sql_upper
-    assert "LIMIT 20" in sql_upper
+    assert "LIMIT 20" not in sql_upper
     assert captured["params"] == (expected_start, expected_end)
 
 

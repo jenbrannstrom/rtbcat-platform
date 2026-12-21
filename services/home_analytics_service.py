@@ -8,32 +8,14 @@ import logging
 import time
 from typing import Any
 
-from decimal import Decimal
+from services.qps_rates import _safe_rate, qps_rates
+from utils.list_payloads import parse_list_payload
 
 from storage.postgres_repositories.home_repo import HomeAnalyticsRepository
 from services.analytics_service import AnalyticsService
 
 logger = logging.getLogger(__name__)
 
-
-def _safe_rate(numerator: object, denominator: object) -> float:
-    """Return (numerator / denominator * 100) clamped to [0, 100].
-
-    Safely coerces Decimal, string, or None inputs to float and guards
-    against division by zero, NaN, and Infinity.
-    """
-    try:
-        n = float(numerator) if numerator is not None else 0.0
-        d = float(denominator) if denominator is not None else 0.0
-    except (TypeError, ValueError):
-        return 0.0
-    if d <= 0 or n < 0:
-        return 0.0
-    rate = n / d * 100
-    import math
-    if not math.isfinite(rate):
-        return 0.0
-    return min(rate, 100.0)
 
 _analytics_service: AnalyticsService | None = None
 
@@ -230,6 +212,7 @@ class HomeAnalyticsService:
                     "total_reached_queries": 0,
                     "total_impressions": 0,
                     "total_bids": 0,
+                    **qps_rates(0, 0),
                     "win_rate": 0,
                     "waste_rate": 100,
                 },
@@ -268,10 +251,6 @@ class HomeAnalyticsService:
         total_reached = (funnel_row["total_reached"] or 0) if funnel_row else 0
         total_impressions = (funnel_row["total_impressions"] or 0) if funnel_row else 0
         total_bids = (funnel_row["total_bids"] or 0) if funnel_row else 0
-        total_successful = (
-            (funnel_row["total_successful_responses"] or 0) if funnel_row else 0
-        )
-        total_bid_requests = (funnel_row["total_bid_requests"] or 0) if funnel_row else 0
 
         effective_reached = total_reached
         # Win rate: impressions / reached, clamped to [0, 100].
@@ -300,6 +279,8 @@ class HomeAnalyticsService:
                     "bids": bids,
                     "impressions": imps,
                     "auctions_won": wins,
+                    **qps_rates(imps, reached, wins, row.get("bids_in_auction")),
+                    "bid_win_rate_pct": round(_safe_rate(wins, bids), 2) if bids else None,
                     "win_rate": round(pub_win_rate, 2),
                 }
             )
@@ -323,6 +304,8 @@ class HomeAnalyticsService:
                     "bids": bids,
                     "impressions": imps,
                     "auctions_won": wins,
+                    **qps_rates(imps, reached, wins, row.get("bids_in_auction")),
+                    "bid_win_rate_pct": round(_safe_rate(wins, bids), 2) if bids else None,
                     "win_rate": round(geo_win_rate, 2),
                 }
             )
@@ -353,6 +336,7 @@ class HomeAnalyticsService:
                 "total_reached_queries": effective_reached,
                 "total_impressions": total_impressions,
                 "total_bids": total_bids,
+                **qps_rates(total_impressions, total_reached),
                 "win_rate": round(win_rate, 2),
                 "waste_rate": round(waste_rate, 2),
             },
@@ -468,21 +452,23 @@ class HomeAnalyticsService:
             configs.append(
                 {
                     "billing_id": row["billing_id"],
-                    "name": f"Config {row['billing_id']}",
+                    "name": row.get("config_name") or f"Config {row['billing_id']}",
                     "reached": reached,
-                    "bids": 0,
+                    "bids": bids_in_auction,
+                    "bids_in_auction": bids_in_auction,
+                    **qps_rates(impressions, reached),
                     "impressions": impressions,
                     "win_rate_pct": round(delivery_win_rate, 1),
                     "waste_pct": round(100 - delivery_win_rate, 1),
                     "auction_win_rate_pct": auction_win_rate,
                     "settings": {
-                        "format": "BANNER",
-                        "geos": [],
-                        "platforms": [],
-                        "qps_limit": None,
+                        "format": ", ".join(parse_list_payload(row.get("included_formats"))) or "Unknown",
+                        "geos": parse_list_payload(row.get("included_geos")),
+                        "platforms": parse_list_payload(row.get("included_platforms")),
+                        "qps_limit": row.get("maximum_qps"),
                         "budget_usd": None,
                     },
-                    "sizes": [],
+                    "sizes": parse_list_payload(row.get("included_sizes")),
                 }
             )
 
@@ -547,7 +533,8 @@ class HomeAnalyticsService:
         start_date, end_date = self._repo.get_window_bounds(days)
         window_seconds = days * 24 * 3600
 
-        funnel_proxy_qps = (total_reached / window_seconds) if window_seconds > 0 else 0.0
+        home_seat_days_with_data = int(home_seat_coverage.get("days_with_data") or 0)
+        funnel_proxy_qps = total_reached / (home_seat_days_with_data * 86400) if home_seat_days_with_data else 0.0
         # Delivery win rate: impressions / reached, clamped to [0, 100].
         delivery_win_rate_pct = _safe_rate(total_impressions, total_reached)
 
@@ -557,10 +544,10 @@ class HomeAnalyticsService:
         filtered_bids = max(total_bids - total_bids_in_auction, 0)
 
         auction_win_rate_over_bids_pct = (
-            (total_auctions_won / total_bids * 100) if total_bids > 0 else None
+            _safe_rate(total_auctions_won, total_bids) if total_bids > 0 else None
         )
         auction_win_rate_over_bids_in_auction_pct = (
-            (total_auctions_won / total_bids_in_auction * 100)
+            _safe_rate(total_auctions_won, total_bids_in_auction)
             if total_bids_in_auction > 0
             else None
         )
@@ -717,7 +704,6 @@ class HomeAnalyticsService:
         )
 
         requested_days = max(days, 1)
-        home_seat_days_with_data = int(home_seat_coverage.get("days_with_data") or 0)
         bidstream_days_with_data = int(bidstream_coverage.get("days_with_data") or 0)
 
         payload = {
@@ -764,7 +750,7 @@ class HomeAnalyticsService:
                 "total_reached_queries": total_reached,
                 "total_impressions": total_impressions,
                 # Delivery win = impressions / reached queries (legacy CatScan card).
-                "delivery_win_rate_pct": round(delivery_win_rate_pct, 2),
+                **qps_rates(total_impressions, total_reached, total_auctions_won, total_bids_in_auction),
                 # Backward compatibility for older clients.
                 "win_rate_pct": round(delivery_win_rate_pct, 2),
                 # AB-style auction funnel parity metrics (from rtb_bidstream).

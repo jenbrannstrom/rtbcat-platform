@@ -205,7 +205,7 @@ class HomeAnalyticsRepository:
                 FROM pretarg_daily
                 WHERE metric_date BETWEEN %s AND %s{buyer_filter}
                   AND billing_id IS NOT NULL
-                  AND BTRIM(billing_id) <> ''
+                  AND LOWER(BTRIM(billing_id)) NOT IN ('', 'unknown')
                 GROUP BY billing_id
             )
             SELECT
@@ -216,9 +216,17 @@ class HomeAnalyticsRepository:
                 total_auctions_won,
                 SUM(total_reached) OVER () AS overall_total_reached,
                 SUM(total_impressions) OVER () AS overall_total_impressions
+                , settings.*
             FROM grouped
-            ORDER BY total_reached DESC
-            LIMIT 20
+            LEFT JOIN LATERAL (
+                SELECT COALESCE(user_name, display_name) AS config_name, included_formats,
+                       included_geos, included_platforms, included_sizes,
+                       NULLIF(raw_config->>'maximumQps', '')::bigint AS maximum_qps
+                FROM pretargeting_configs pc
+                WHERE pc.billing_id = grouped.billing_id
+                ORDER BY synced_at DESC NULLS LAST, id DESC LIMIT 1
+            ) settings ON TRUE
+            ORDER BY total_reached DESC, billing_id
             """,
             tuple(params),
         )
