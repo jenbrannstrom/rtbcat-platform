@@ -150,18 +150,22 @@ class RtbBidstreamRepository:
             tuple(params),
         )
 
-    async def get_publisher_coverage(self, days: int, buyer_id: Optional[str]):
+    async def get_publisher_coverage(self, days: int, buyer_id: Optional[str], billing_id: Optional[str] = None):
         """Use the same calendar window as the publisher list, independent of pagination."""
         if not await self.table_exists("config_publisher_coverage_daily"):
             return None
         scope = " AND buyer_account_id = %s" if buyer_id else ""
+        params = [days, buyer_id] if buyer_id else [days]
+        if billing_id:
+            scope += " AND billing_id = %s"
+            params.append(billing_id)
         return await pg_query_one(
             f"""
             SELECT SUM(total) AS total, SUM(attributed) AS attributed,
                    COUNT(DISTINCT metric_date) AS days_with_data
             FROM config_publisher_coverage_daily
             WHERE metric_date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE{scope}
-            """, (days, buyer_id) if buyer_id else (days,),
+            """, tuple(params),
         )
 
     async def get_publisher_count(

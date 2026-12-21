@@ -541,12 +541,24 @@ export async function getRTBFunnel(
   return fetchApi<RTBFunnelResponse>(`/analytics/home/funnel?${params}`);
 }
 
+interface PublisherResponse {
+  publishers: PublisherPerformance[];
+  count: number;
+  publisher_coverage?: {
+    total: number;
+    attributed: number;
+    unattributed: number;
+    coverage_pct: number;
+    days_with_data: number;
+  } | null;
+}
+
 export async function getRTBPublishers(
   limit: number = 30, days = 7, buyerId?: string, offset = 0
-): Promise<{ publishers: PublisherPerformance[]; count: number }> {
+): Promise<PublisherResponse> {
   const params = new URLSearchParams({ limit: String(limit), days: String(days), offset: String(offset) });
   if (buyerId) params.set("buyer_id", buyerId);
-  return fetchApi<{ publishers: PublisherPerformance[]; count: number }>(
+  return fetchApi<PublisherResponse>(
     `/analytics/rtb-funnel/publishers?${params}`
   );
 }

@@ -76,16 +76,26 @@ def _source_rows(start, end, buyer):
 
     def source(table):
         ref = build_table_ref(client, table_env=f"BIGQUERY_{table.upper()}_TABLE", default_table=table)
-        return winning_batch_source(ref, buyer_clause=clause)
+        return winning_batch_source(ref, buyer_clause=clause, daily=table == "rtb_daily")
 
     spend = "report_type = 'buyer_spend' AND TRIM(buyer_account_id) != ''"
     sizes = """report_type = 'performance_detail' AND buyer_account_id != ''
                AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown') AND creative_size != ''"""
-    sql = f"WITH daily AS {source('rtb_daily')} " + " UNION ALL ".join([
-        _aggregate("traffic", preferred_bidstream(source("rtb_bidstream")), "buyer_account_id != ''", False),
+    platform = "LOWER(TRIM(platform)) NOT IN ('', 'unknown')"
+    sql = f"""WITH daily AS {source('rtb_daily')},
+        traffic AS {preferred_bidstream(source('rtb_bidstream'))},
+        spend_platform AS (SELECT * FROM daily WHERE {spend} AND {platform})
+    """ + " UNION ALL ".join([
+        _aggregate("traffic", "traffic", "buyer_account_id != ''", False),
         _aggregate("sizes", "daily", sizes, True),
         _aggregate("spend", "daily", spend, True),
-        _aggregate("platforms", "daily", spend + " AND LOWER(TRIM(platform)) NOT IN ('', 'unknown')", True),
+        _aggregate("platforms", "spend_platform", "TRUE", True),
+        _aggregate("platforms", "traffic t", f"""
+            TRIM(t.buyer_account_id) != '' AND {platform}
+            AND NOT EXISTS (SELECT 1 FROM spend_platform s
+                            WHERE s.buyer_account_id = t.buyer_account_id
+                              AND s.metric_date = t.metric_date)
+        """, False),
     ])
     return run_query(client, sql=sql, params=params)
 

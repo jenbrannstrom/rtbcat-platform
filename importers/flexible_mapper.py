@@ -216,6 +216,13 @@ def canonical_source_report(mapping: MappingResult, report_type: str) -> str:
     """
     if (
         report_type == "performance_detail"
+        and mapping.has_field("publisher_domain")
+        and not mapping.has_field("reached_queries")
+        and not mapping.has_field("spend")
+    ):
+        return "domains"
+    if (
+        report_type == "performance_detail"
         and mapping.has_field("spend")
         and mapping.has_field("buyer_account_id")
         and mapping.has_field("bids_in_auction")

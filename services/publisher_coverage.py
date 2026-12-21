@@ -14,7 +14,7 @@ def coverage_rows(client, dates, buyer_id=None, *, table=None, query_fn=None):
     if buyer_id:
         clause = " AND buyer_account_id = @buyer_account_id"
         params.append(bigquery.ScalarQueryParameter("buyer_account_id", "STRING", buyer_id))
-    source = winning_batch_source(table, dates=True, buyer_clause=clause)
+    source = winning_batch_source(table, daily=True, dates=True, buyer_clause=clause)
     return (query_fn or run_query)(client, sql=f"""
         SELECT metric_date, buyer_account_id, billing_id,
                COALESCE(SUM(reached_queries), 0) AS total,

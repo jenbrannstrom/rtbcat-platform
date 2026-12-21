@@ -632,6 +632,18 @@ class RtbBidstreamService:
                 fallback_applied = True
                 fallback_reason = f"no_rows_{requested_days}d_used_{fallback_days}d"
 
+        attribution = {}
+        coverage_fn = getattr(self._repo, "get_publisher_coverage", None)
+        if breakdown_type == "publisher" and callable(coverage_fn):
+            direct = publisher_coverage(await coverage_fn(effective_days, buyer_account_id, billing_id))
+            if direct:
+                attribution = {
+                    "config_total_reached": direct["total"],
+                    "attributed_reached": direct["attributed"],
+                    "unattributed_reached": direct["unattributed"],
+                    "attribution_coverage_pct": direct["coverage_pct"],
+                }
+
         if not rows:
             reason_map = {
                 "geo": "No geo breakdown data. Billing-level CSV data is not available for this config.",
@@ -645,6 +657,7 @@ class RtbBidstreamService:
                 "breakdown": [],
                 "is_aggregate": False,
                 "has_funnel_metrics": False,
+                **attribution,
                 "no_data_reason": reason_map.get(breakdown_type, "No data available."),
                 "data_state": "unavailable",
                 "fallback_applied": fallback_applied,
@@ -677,7 +690,8 @@ class RtbBidstreamService:
             "effective_days": effective_days,
         }
 
-        if breakdown_type == "publisher":
+        response.update(attribution)
+        if breakdown_type == "publisher" and not callable(coverage_fn):
             total_reached_fn = getattr(self._repo, "get_config_total_reached", None)
             attributed_reached_fn = getattr(self._repo, "get_config_publisher_attributed_reached", None)
             config_total_reached = (

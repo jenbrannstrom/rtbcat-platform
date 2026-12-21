@@ -225,7 +225,7 @@ def record_refresh_run_postgres(
     )
 
 
-def winning_batch_source(table_ref: str, *, buyer_clause: str = "", dates: bool = False) -> str:
+def winning_batch_source(table_ref: str, *, buyer_clause: str = "", dates: bool = False, daily: bool = False) -> str:
     """Return a subquery over ``table_ref`` keeping only the winning import
     batch per (report_type, buyer, metric_date).
 
@@ -241,9 +241,18 @@ def winning_batch_source(table_ref: str, *, buyer_clause: str = "", dates: bool 
     one batch share the same (created_at, import_batch_id) ordering key.
     """
     window = "IN UNNEST(@dates)" if dates else "BETWEEN @start_date AND @end_date"
+    source = f"SELECT * FROM `{table_ref}` WHERE metric_date {window}{buyer_clause}"
+    if daily:
+        # Legacy domain exports were tagged performance_detail. Exclude only
+        # entire domain-only batches, never individual rows of a quality file.
+        source = f"""SELECT * FROM ({source}
+            QUALIFY report_type != 'performance_detail' OR
+              COUNTIF(reached_queries IS NOT NULL OR spend_micros IS NOT NULL
+                      OR COALESCE(TRIM(publisher_domain), '') = '') OVER (
+                  PARTITION BY report_type, buyer_account_id, metric_date, import_batch_id
+              ) > 0)"""
     return (
-        "(SELECT * FROM `" + table_ref + "` "
-        f"WHERE metric_date {window}" + buyer_clause + " "
+        "(" + source + " "
         "QUALIFY RANK() OVER ("
         "PARTITION BY report_type, COALESCE(buyer_account_id, ''), metric_date "
         "ORDER BY COALESCE(created_at, TIMESTAMP '1970-01-01 00:00:00+00') DESC, "

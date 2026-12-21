@@ -194,7 +194,7 @@ async def refresh_rtb_summaries(
     buyer_clause = (
         " AND buyer_account_id = @buyer_account_id" if buyer_account_id else ""
     )
-    rtb_daily_src = winning_batch_source(rtb_daily_table, buyer_clause=buyer_clause)
+    rtb_daily_src = winning_batch_source(rtb_daily_table, daily=True, buyer_clause=buyer_clause)
     bidstream_src = preferred_bidstream(winning_batch_source(bidstream_table, buyer_clause=buyer_clause))
     start_date_value = date.fromisoformat(start_date)
     end_date_value = date.fromisoformat(end_date)

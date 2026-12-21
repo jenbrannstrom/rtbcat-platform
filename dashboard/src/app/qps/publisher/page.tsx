@@ -47,6 +47,7 @@ export default function PubQpsPage() {
     enabled: !!selectedBuyerId,
   });
 
+  const coverage = data?.pages[0]?.publisher_coverage;
   const seatName = seats?.find((seat) => seat.buyer_id === selectedBuyerId)?.display_name || selectedBuyerId;
 
   const handleDaysChange = (newDays: number) => {
@@ -77,6 +78,28 @@ export default function PubQpsPage() {
         </select>
       </div>
 
+      {data && (
+        <section aria-label="Config publisher attribution" className="mb-5 rounded-xl border border-gray-200 bg-white p-5">
+          <h2 className="text-sm font-semibold text-gray-900">Publisher attribution for config traffic</h2>
+          {coverage ? (
+            <>
+              <p className="mt-2 text-sm text-gray-700">
+                <strong className="text-xl text-gray-900">{coverage.coverage_pct}%</strong> attributed
+                {" · "}{coverage.attributed.toLocaleString()} of {coverage.total.toLocaleString()} reached queries
+                {" · "}<strong>{coverage.unattributed.toLocaleString()} unattributed</strong>
+              </p>
+              <progress aria-label="Share of config queries with a publisher ID"
+                className="my-2 h-2 w-full accent-blue-600" value={coverage.attributed} max={coverage.total} />
+              <p className="text-xs text-gray-600">
+                {coverage.days_with_data} of {days} days have config data. Attribution requires a billing ID
+                and publisher ID on the same row. The buyer-wide list below includes traffic without a config match.
+              </p>
+            </>
+          ) : (
+            <p className="mt-2 text-sm text-gray-600">No config reach available to measure attribution for this period.</p>
+          )}
+        </section>
+      )}
       {error && <p role="alert">{error.message}</p>}
       {isLoading ? (
         <div className="bg-white rounded-xl border border-gray-200 p-6">
