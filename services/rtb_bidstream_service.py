@@ -18,6 +18,17 @@ from storage.postgres_repositories.rtb_bidstream_repo import RtbBidstreamReposit
 logger = logging.getLogger(__name__)
 
 
+def publisher_coverage(row):
+    if not row or not row.get("total"):
+        return None
+    total, attributed = int(row["total"]), int(row["attributed"])
+    return {
+        "total": total, "attributed": attributed, "unattributed": total - attributed,
+        "coverage_pct": round(100 * attributed / total, 2),
+        "days_with_data": row["days_with_data"],
+    }
+
+
 @dataclass
 class PrecomputeStatus:
     """Status of a precompute table."""
@@ -277,8 +288,10 @@ class RtbBidstreamService:
         status = await self.get_precompute_status(
             "rtb_publisher_daily", days, buyer_filters, buyer_params
         )
+        coverage = publisher_coverage(await self._repo.get_publisher_coverage(days, buyer_id)) if not offset else None
         if not status.has_rows:
             return {
+                "publisher_coverage": coverage,
                 "publishers": [],
                 "count": 0,
                 "period_days": days,
@@ -321,6 +334,7 @@ class RtbBidstreamService:
             })
 
         return {
+            "publisher_coverage": coverage,
             "publishers": publishers,
             "count": count,
             "period_days": days,

@@ -12,6 +12,7 @@ from typing import Optional, Sequence
 
 from google.cloud import bigquery
 
+from services.publisher_coverage import coverage_rows, write_coverage
 from services.precompute_utils import (
     winning_batch_source,
     normalize_refresh_dates,
@@ -447,6 +448,7 @@ async def refresh_config_breakdowns(
     buyer_clause = " AND buyer_account_id = @buyer_account_id" if buyer_account_id else ""
     daily_src = winning_batch_source(rtb_daily_table, buyer_clause=buyer_clause, dates=True)
 
+    coverage = coverage_rows(client, date_list, buyer_account_id)
     size_rows = run_query(
         client,
         sql=f"""
@@ -578,6 +580,7 @@ async def refresh_config_breakdowns(
 
     def _run(conn):
         _ensure_tables(conn)
+        write_coverage(conn, date_list, buyer_account_id, coverage)
 
         delete_params = [date_list]
         buyer_filter = ""

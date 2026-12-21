@@ -150,6 +150,20 @@ class RtbBidstreamRepository:
             tuple(params),
         )
 
+    async def get_publisher_coverage(self, days: int, buyer_id: Optional[str]):
+        """Use the same calendar window as the publisher list, independent of pagination."""
+        if not await self.table_exists("config_publisher_coverage_daily"):
+            return None
+        scope = " AND buyer_account_id = %s" if buyer_id else ""
+        return await pg_query_one(
+            f"""
+            SELECT SUM(total) AS total, SUM(attributed) AS attributed,
+                   COUNT(DISTINCT metric_date) AS days_with_data
+            FROM config_publisher_coverage_daily
+            WHERE metric_date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE{scope}
+            """, (days, buyer_id) if buyer_id else (days,),
+        )
+
     async def get_publisher_count(
         self,
         days: int,

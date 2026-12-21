@@ -169,6 +169,14 @@ def compute_row_hash(row_data: Dict, keys: List[str]) -> str:
     return hashlib.md5(hash_input.encode()).hexdigest()
 
 
+def _traffic_row_hash(row_data: Dict, keys: List[str]) -> str:
+    # Preserve existing replay keys for reports without a platform dimension.
+    platform = row_data.get("platform") or ""
+    if platform.strip().lower() not in ("", "unknown"):
+        keys = [*keys, "platform"]
+    return compute_row_hash(row_data, keys)
+
+
 def rtb_daily_conflict_target(cursor) -> str:
     """Dedup conflict target for rtb_daily inserts.
 
@@ -755,7 +763,7 @@ def import_to_rtb_daily(
                         row_data["spend_micros"] = int(spend * 1_000_000) if spend < 1000 else int(spend)
 
                     # Compute hash
-                    row_hash = compute_row_hash(row_data, hash_keys)
+                    row_hash = _traffic_row_hash(row_data, hash_keys)
 
                     if parquet_exporter:
                         parquet_exporter.add_row(
@@ -928,7 +936,7 @@ def import_to_rtb_bidstream(
                         effective_bidder_id,
                     )
 
-                    row_hash = compute_row_hash(row_data, hash_keys)
+                    row_hash = _traffic_row_hash(row_data, hash_keys)
 
                     if parquet_exporter:
                         parquet_exporter.add_row(
