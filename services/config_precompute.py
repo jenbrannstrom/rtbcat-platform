@@ -448,7 +448,9 @@ async def refresh_config_breakdowns(
     buyer_clause = " AND buyer_account_id = @buyer_account_id" if buyer_account_id else ""
     daily_src = winning_batch_source(rtb_daily_table, buyer_clause=buyer_clause, dates=True)
 
-    coverage = coverage_rows(client, date_list, buyer_account_id)
+    coverage = coverage_rows(
+        client, date_list, buyer_account_id, table=rtb_daily_table, query_fn=run_query
+    )
     size_rows = run_query(
         client,
         sql=f"""
