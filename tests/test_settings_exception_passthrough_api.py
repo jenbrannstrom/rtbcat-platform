@@ -37,7 +37,8 @@ def test_actions_apply_all_preserves_http_exception_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class _StubActionsService:
-        async def apply_all_pending_changes(self, billing_id: str, dry_run: bool):
+        async def apply_all_pending_changes(self, billing_id: str, dry_run: bool, actor: str):
+            assert actor == "admin-1"
             _ = (billing_id, dry_run)
             raise HTTPException(status_code=409, detail="conflict from service")
 

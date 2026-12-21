@@ -64,3 +64,22 @@ class ComparisonsRepository:
             tuple(params),
         )
         return [dict(row) for row in rows]
+
+    async def complete_comparison(self, comparison_id: int, metrics: dict) -> dict | None:
+        row = await pg_query_one(
+            """
+            UPDATE snapshot_comparisons SET
+                status = 'completed', completed_at = CURRENT_TIMESTAMP,
+                before_start_date = %(before_start_date)s, before_end_date = %(before_end_date)s,
+                after_start_date = %(after_start_date)s, after_end_date = %(after_end_date)s,
+                reached_queries_delta = %(reached_queries_delta)s,
+                reached_queries_delta_pct = %(reached_queries_delta_pct)s,
+                avg_qps_delta = %(avg_qps_delta)s, waste_rate_delta_pct = %(waste_rate_delta_pct)s,
+                impressions_delta = %(impressions_delta)s, impressions_delta_pct = %(impressions_delta_pct)s,
+                spend_delta_usd = %(spend_delta_usd)s, spend_delta_pct = %(spend_delta_pct)s,
+                ctr_delta_pct = %(ctr_delta_pct)s, cpm_delta_pct = %(cpm_delta_pct)s
+            WHERE id = %(id)s AND status = 'in_progress' RETURNING *
+            """,
+            dict(metrics, id=comparison_id),
+        )
+        return dict(row) if row else None

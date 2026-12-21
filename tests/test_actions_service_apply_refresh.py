@@ -255,7 +255,7 @@ async def test_apply_all_refreshes_the_local_row_once_per_batch(monkeypatch):
     assert (result["changes_applied"], result["changes_failed"]) == (2, 0)
     assert result["local_refresh_succeeded"] is True
     assert changes.applied == [1, 2]
-    assert len(client.patch_calls) == 2
+    assert len(client.patch_calls) == 1
     assert len(pretargeting.saved_rows) == 1
     assert json.loads(pretargeting.saved_rows[0]["raw_config"])["maximumQps"] == "15000"
 
@@ -272,17 +272,17 @@ async def test_apply_all_logs_the_swallowed_failure(monkeypatch, caplog):
         seats_service=object(),
     )
 
-    async def _boom(**kwargs):
+    async def _boom(*args, **kwargs):
         raise RuntimeError("403 PERMISSION_DENIED")
 
-    monkeypatch.setattr(service, "apply_pending_change", _boom)
+    monkeypatch.setattr(service, "_get_pretargeting_client", _boom)
 
     with caplog.at_level(logging.ERROR):
         result = await service.apply_all_pending_changes("b-1", dry_run=False)
 
     assert result["changes_failed"] == 1
     assert result["changes_applied"] == 0
-    assert "Failed to apply pending change 7 (set_maximum_qps=15000) for billing b-1" in caplog.text
+    assert "Failed to apply pending changes for billing b-1" in caplog.text
     assert "403 PERMISSION_DENIED" in caplog.text
 
 
@@ -342,7 +342,7 @@ async def test_batch_reports_refresh_failure_without_reclassifying_google_writes
 
 
 @pytest.mark.asyncio
-async def test_partial_batch_refreshes_only_the_confirmed_google_state(monkeypatch):
+async def test_rejected_batch_marks_no_changes_applied(monkeypatch):
     pretargeting = _PretargetingStub({"billing_id": "b-1", "config_id": "cfg-1", "bidder_id": "bidder-B"})
     changes = _ChangesStub([_qps_change(1, "b-1", "12000"), _qps_change(2, "b-1", "15000")])
     client = _GoogleClientStub({"configId": "cfg-1", "billingId": "b-1", "maximumQps": "10000"})
@@ -360,8 +360,7 @@ async def test_partial_batch_refreshes_only_the_confirmed_google_state(monkeypat
 
     result = await service.apply_all_pending_changes("b-1", dry_run=False)
 
-    assert (result["changes_applied"], result["changes_failed"]) == (1, 1)
-    assert result["local_refresh_succeeded"] is True
-    assert changes.applied == [1]
-    assert len(pretargeting.saved_rows) == 1
-    assert json.loads(pretargeting.saved_rows[0]["raw_config"])["maximumQps"] == "12000"
+    assert (result["changes_applied"], result["changes_failed"]) == (0, 2)
+    assert changes.applied == []
+    assert pretargeting.saved_rows == []
+    assert client.live_config["maximumQps"] == "10000"

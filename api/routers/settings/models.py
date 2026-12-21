@@ -3,7 +3,8 @@
 from datetime import datetime
 from typing import Any, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+import json
 
 
 # =============================================================================
@@ -116,6 +117,18 @@ class SnapshotResponse(BaseModel):
     """Response model for a pretargeting config snapshot."""
     id: int
     billing_id: str
+    maximum_qps: Optional[int] = None
+    total_reached_queries: Optional[int] = None
+    avg_qps: Optional[float] = None
+    win_rate_pct: Optional[float] = None
+    waste_rate_pct: Optional[float] = None
+    window_days: Optional[int] = None
+
+    @field_validator("included_formats", "included_platforms", "included_sizes", "included_geos", "excluded_geos", mode="before")
+    @classmethod
+    def serialize_list(cls, value):
+        return json.dumps(value) if isinstance(value, list) else value
+
     snapshot_name: Optional[str] = None
     snapshot_type: Optional[str] = None
     state: Optional[str] = None
@@ -159,6 +172,16 @@ class ComparisonResponse(BaseModel):
     before_end_date: Optional[str] = None
     after_start_date: Optional[str] = None
     after_end_date: Optional[str] = None
+    reached_queries_delta: Optional[int] = None
+    reached_queries_delta_pct: Optional[float] = None
+    avg_qps_delta: Optional[float] = None
+    waste_rate_delta_pct: Optional[float] = None
+
+    @field_validator("before_start_date", "before_end_date", "after_start_date", "after_end_date", mode="before")
+    @classmethod
+    def serialize_date(cls, value):
+        return str(value) if value else None
+
     impressions_delta: Optional[int] = None
     impressions_delta_pct: Optional[float] = None
     spend_delta_usd: Optional[float] = None

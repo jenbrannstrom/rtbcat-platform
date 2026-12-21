@@ -116,6 +116,7 @@ class ActionsService:
         change_id: int,
         dry_run: bool,
         refresh_local: bool = True,
+        actor: str = "system",
     ) -> dict[str, Any]:
         change = await self._changes.get_pending_change(change_id)
         if not change or change["billing_id"] != billing_id:
@@ -132,9 +133,9 @@ class ActionsService:
             }
 
         client, config_id, bidder_id = await self._get_pretargeting_client(billing_id)
-        await self._apply_change_to_client(change, client, config_id, billing_id)
+        await self._patch_changes([change], client, config_id, billing_id)
 
-        await self._changes.mark_pending_change_applied(change_id, applied_by="system")
+        await self._changes.mark_pending_change_applied(change_id, applied_by=actor)
         local_refresh_succeeded = None
         if refresh_local:
             local_refresh_succeeded = await self._refresh_local_config(client, config_id, bidder_id, billing_id)
@@ -145,7 +146,7 @@ class ActionsService:
             field_changed=change["field_name"],
             old_value=None,
             new_value=f"{change['change_type']}:{change['value']}",
-            changed_by="system",
+            changed_by=actor,
             change_source="api",
         )
 
@@ -161,6 +162,7 @@ class ActionsService:
         self,
         billing_id: str,
         dry_run: bool,
+        actor: str = "system",
     ) -> dict[str, Any]:
         changes = await self._changes.list_pending_changes(
             billing_id=billing_id, status="pending", limit=500
@@ -195,49 +197,29 @@ class ActionsService:
             notes="Created before applying pending changes",
         )
 
-        applied = 0
-        failed = 0
-        commit_changes: list[dict[str, Any]] = []
-
-        for change in changes:
-            change_record = {
-                "change_id": change.get("id"),
-                "change_type": change.get("change_type"),
-                "field_name": change.get("field_name"),
-                "value": change.get("value"),
-                "reason": change.get("reason"),
-            }
-            try:
-                await self.apply_pending_change(
-                    billing_id=billing_id,
-                    change_id=change["id"],
-                    dry_run=False,
-                    refresh_local=False,
-                )
-                applied += 1
-                change_record["status"] = "applied"
-            except Exception as exc:
-                failed += 1
-                change_record["status"] = "failed"
-                change_record["error"] = str(exc)
-                logger.exception(
-                    "Failed to apply pending change %s (%s=%s) for billing %s",
-                    change.get("id"), change.get("change_type"), change.get("value"), billing_id,
-                )
-            commit_changes.append(change_record)
-
         local_refresh_succeeded = None
+        error = None
+        try:
+            client, config_id, bidder_id = await self._get_pretargeting_client(billing_id)
+            await self._patch_changes(changes, client, config_id, billing_id)
+        except Exception as exc:
+            error = str(exc)
+            logger.exception("Failed to apply pending changes for billing %s", billing_id)
+
+        applied = len(changes) if error is None else 0
+        failed = len(changes) - applied
+        commit_changes = []
+        for change in changes:
+            record = {key: change.get(key) for key in ("change_type", "field_name", "value", "reason")}
+            record["change_id"] = change["id"]
+            record["status"] = "applied" if applied else "failed"
+            if applied:
+                await self._changes.mark_pending_change_applied(change["id"], applied_by=actor)
+            else:
+                record["error"] = error
+            commit_changes.append(record)
         if applied:
-            # One refresh for the whole batch, not one per change.
-            try:
-                client, config_id, bidder_id = await self._get_pretargeting_client(billing_id)
-                local_refresh_succeeded = await self._refresh_local_config(client, config_id, bidder_id, billing_id)
-            except Exception:
-                local_refresh_succeeded = False
-                logger.exception(
-                    "Applied %d change(s) for billing %s but could not refresh the local row",
-                    applied, billing_id,
-                )
+            local_refresh_succeeded = await self._refresh_local_config(client, config_id, bidder_id, billing_id)
 
         config = await self._pretargeting.get_config(billing_id)
         config_id = str(config.get("config_id")) if config and config.get("config_id") else None
@@ -250,7 +232,7 @@ class ActionsService:
                 field_changed="batch",
                 old_value=None,
                 new_value=f"{major_change_type}:{applied}/{len(changes)}",
-                changed_by="system",
+                changed_by=actor,
                 change_source="api",
                 raw_config_snapshot={
                     "major_change_type": major_change_type,
@@ -270,7 +252,7 @@ class ActionsService:
             "message": f"Applied {applied} changes, {failed} failed",
         }
 
-    async def suspend_config(self, billing_id: str) -> dict[str, Any]:
+    async def suspend_config(self, billing_id: str, actor: str = "system") -> dict[str, Any]:
         await self._snapshots.create_snapshot(
             billing_id=billing_id,
             snapshot_name="Auto-snapshot before suspend",
@@ -301,7 +283,7 @@ class ActionsService:
             field_changed="state",
             old_value="ACTIVE",
             new_value="SUSPENDED",
-            changed_by="system",
+            changed_by=actor,
             change_source="api",
         )
         return {
@@ -311,7 +293,7 @@ class ActionsService:
             "message": "Config suspended. Auto-snapshot created for rollback.",
         }
 
-    async def activate_config(self, billing_id: str) -> dict[str, Any]:
+    async def activate_config(self, billing_id: str, actor: str = "system") -> dict[str, Any]:
         client, config_id, bidder_id = await self._get_pretargeting_client(billing_id)
         try:
             await client.activate_pretargeting_config(config_id)
@@ -335,7 +317,7 @@ class ActionsService:
             field_changed="state",
             old_value="SUSPENDED",
             new_value="ACTIVE",
-            changed_by="system",
+            changed_by=actor,
             change_source="api",
         )
         return {
@@ -385,6 +367,27 @@ class ActionsService:
         if snapshot.get("state") and current.get("state") != snapshot.get("state"):
             changes.append(f"state: {current.get('state')} -> {snapshot.get('state')}")
 
+        raw = current.get("raw_config") or {}
+        if isinstance(raw, str):
+            raw = json.loads(raw)
+        publisher = raw.get("publisherTargeting") or {}
+        mode = current.get("publisher_targeting_mode") or publisher.get("targetingMode")
+        values = current.get("publisher_targeting_values") or publisher.get("values")
+        restore_publishers = snapshot.get("publisher_targeting_mode") is not None or snapshot.get("publisher_targeting_values") is not None
+        if restore_publishers and mode != snapshot.get("publisher_targeting_mode"):
+            changes.append(f"publisher_targeting_mode: {mode} -> {snapshot.get('publisher_targeting_mode')}")
+        fields = [("excluded_geos", current.get("excluded_geos"))]
+        if restore_publishers:
+            fields.append(("publisher_targeting_values", values))
+        for key, live in fields:
+            old, target = set(parse_list_payload(live)), set(parse_list_payload(snapshot.get(key)))
+            if old != target:
+                changes.append(f"{key}: {sorted(old)} -> {sorted(target)}")
+        cap = current.get("maximum_qps", raw.get("maximumQps"))
+        restore_cap = snapshot.get("qps_captured") or snapshot.get("maximum_qps") is not None
+        if restore_cap and str(cap) != str(snapshot.get("maximum_qps")):
+            changes.append(f"maximum_qps: {cap} -> {snapshot.get('maximum_qps')}")
+
         if not changes:
             return {
                 "status": "no_changes",
@@ -424,9 +427,13 @@ class ActionsService:
         }
         update_mask = ["includedCreativeDimensions", "geoTargeting", "includedFormats"]
 
-        if snapshot_publisher_mode is not None:
+        if restore_cap:
+            update_body["maximumQps"] = snapshot.get("maximum_qps")
+            update_mask.append("maximumQps")
+
+        if restore_publishers:
             update_body["publisherTargeting"] = {
-                "targetingMode": snapshot_publisher_mode,
+                "targetingMode": snapshot_publisher_mode or "EXCLUSIVE",
                 "values": snapshot_publisher_values,
             }
             update_mask.append("publisherTargeting")
@@ -511,86 +518,57 @@ class ActionsService:
             )
             return False
 
-    async def _apply_change_to_client(
-        self, change: dict[str, Any], client: PretargetingClient, config_id: str, _billing_id: str
-    ) -> None:
-        change_type = change["change_type"]
-        value = (change.get("value") or "").strip()
-
-        if change_type == "add_size":
-            parts = value.split("x")
-            size = {"width": int(parts[0]), "height": int(parts[1])}
-            await client.add_sizes_to_config(config_id, [size])
-        elif change_type == "remove_size":
-            parts = value.split("x")
-            size = {"width": int(parts[0]), "height": int(parts[1])}
-            await client.remove_sizes_from_config(config_id, [size])
-        elif change_type == "add_geo":
-            await client.add_geos_to_config(config_id, [value])
-        elif change_type == "remove_geo":
-            await client.remove_geos_from_config(config_id, [value])
-        elif change_type == "add_excluded_geo":
-            await client.add_geos_to_config(config_id, [value], exclude=True)
-        elif change_type == "remove_excluded_geo":
-            await client.remove_geos_from_config(config_id, [value], from_excluded=True)
-        elif change_type in {"add_format", "remove_format"}:
+    @staticmethod
+    async def _patch_changes(changes, client: PretargetingClient, config_id: str, billing_id: str) -> None:
+        """Fold oldest-first changes into one Google update mask and one PATCH."""
+        current = {}
+        if any(c["change_type"] != "set_maximum_qps" for c in changes):
             current = await client.get_pretargeting_config_by_id(config_id)
-            if not current:
-                raise ValueError(f"Pretargeting config {config_id} not found")
-            current_formats = list(current.get("includedFormats") or [])
-            if change_type == "add_format":
-                if value and value not in current_formats:
-                    current_formats.append(value)
-            elif value:
-                current_formats = [fmt for fmt in current_formats if fmt != value]
-            await client.patch_pretargeting_config(
-                config_id=config_id,
-                update_body={"includedFormats": current_formats},
-                update_mask="includedFormats",
-            )
-        elif change_type == "set_maximum_qps":
-            try:
-                maximum_qps = int(value)
-            except (TypeError, ValueError) as exc:
-                raise ValueError(f"Invalid QPS limit: {value}") from exc
-            if maximum_qps < 0:
-                raise ValueError("QPS limit must be >= 0")
-            await client.patch_pretargeting_config(
-                config_id=config_id,
-                update_body={"maximumQps": maximum_qps},
-                update_mask="maximumQps",
-            )
-        elif change_type in {"add_publisher", "remove_publisher", "set_publisher_mode"}:
-            current = await client.get_pretargeting_config_by_id(config_id)
-            if not current:
-                raise ValueError(f"Pretargeting config {config_id} not found")
-            publisher_targeting = current.get("publisherTargeting") or {}
-            current_mode = publisher_targeting.get("targetingMode") or "EXCLUSIVE"
-            current_values = list(publisher_targeting.get("values") or [])
-
-            if change_type == "set_publisher_mode":
-                if value not in {"INCLUSIVE", "EXCLUSIVE"}:
-                    raise ValueError(f"Invalid publisher targeting mode: {value}")
-                updated_mode = value
-                updated_values = []
+            if not current or str(current.get("billingId", billing_id)) != billing_id:
+                raise ValueError("Cannot verify pretargeting config")
+        body = {}
+        for change in changes:
+            kind = change["change_type"]
+            value = str(change["value"]).strip()
+            if not value:
+                raise ValueError("Empty targeting value")
+            if kind == "set_maximum_qps":
+                if int(value) < 0:
+                    raise ValueError("QPS limit must be >= 0")
+                body["maximumQps"] = int(value)
+                continue
+            if kind == "set_publisher_mode":
+                if value not in ("INCLUSIVE", "EXCLUSIVE"):
+                    raise ValueError("Invalid publisher targeting mode")
+                body["publisherTargeting"] = {"targetingMode": value, "values": []}
+                continue
+            operation, _, field = kind.partition("_")
+            if operation not in ("add", "remove"):
+                raise ValueError(f"Unsupported change type: {kind}")
+            if field in ("geo", "excluded_geo"):
+                geo = current.get("geoTargeting") or {}
+                target = body.setdefault("geoTargeting", {
+                    k: list(geo.get(k) or []) for k in ("includedIds", "excludedIds")
+                })
+                items = target["includedIds" if field == "geo" else "excludedIds"]
+            elif field == "publisher":
+                pub = current.get("publisherTargeting") or {}
+                items = body.setdefault("publisherTargeting", {
+                    "targetingMode": pub.get("targetingMode") or "EXCLUSIVE",
+                    "values": list(pub.get("values") or []),
+                })["values"]
+            elif field in ("size", "format"):
+                key = "includedFormats" if field == "format" else "includedCreativeDimensions"
+                items = body.setdefault(key, list(current.get(key) or []))
+                if field == "size":
+                    width, height = map(int, value.split("x"))
+                    value = {"width": width, "height": height}
             else:
-                updated_mode = current_mode
-                updated_values = current_values.copy()
-                if change_type == "add_publisher" and value and value not in updated_values:
-                    updated_values.append(value)
-                elif change_type == "remove_publisher" and value in updated_values:
-                    updated_values.remove(value)
-
-            update_body = {
-                "publisherTargeting": {
-                    "targetingMode": updated_mode,
-                    "values": updated_values,
-                }
-            }
-            await client.patch_pretargeting_config(
-                config_id=config_id,
-                update_body=update_body,
-                update_mask="publisherTargeting",
-            )
-        else:
-            raise ValueError(f"Unsupported change type: {change_type}")
+                raise ValueError(f"Unsupported change type: {kind}")
+            if operation == "add" and value not in items:
+                items.append(value)
+            if operation == "remove" and value in items:
+                items.remove(value)
+        await client.patch_pretargeting_config(
+            config_id=config_id, update_body=body, update_mask=",".join(body)
+        )

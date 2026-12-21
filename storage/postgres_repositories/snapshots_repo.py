@@ -38,8 +38,8 @@ class SnapshotsRepository:
              total_impressions, total_clicks, total_spend_usd,
              total_reached_queries, days_tracked,
              avg_daily_impressions, avg_daily_spend_usd, ctr_pct, cpm_usd,
-             notes, created_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+             maximum_qps, avg_qps, win_rate_pct, waste_rate_pct, qps_captured, notes, created_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE, %s, CURRENT_TIMESTAMP)
             RETURNING id
             """,
             (
@@ -63,6 +63,10 @@ class SnapshotsRepository:
                 performance_data.get("avg_daily_spend_usd"),
                 performance_data.get("ctr_pct"),
                 performance_data.get("cpm_usd"),
+                config_data.get("maximum_qps"),
+                performance_data.get("avg_qps"),
+                performance_data.get("win_rate_pct"),
+                performance_data.get("waste_rate_pct"),
                 notes,
             ),
         )

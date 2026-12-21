@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime, timedelta, timezone
 import copy
 import json
 import time
@@ -99,16 +100,6 @@ class SnapshotsService:
             raise ValueError(f"Config not found for billing_id: {billing_id}")
 
         perf = await self._performance.get_performance_aggregates(billing_id)
-        days = perf.get("days_tracked", 0) or 0
-        imps = perf.get("total_impressions", 0) or 0
-        clicks = perf.get("total_clicks", 0) or 0
-        spend = perf.get("total_spend_usd", 0) or 0
-
-        avg_daily_imps = imps / days if days > 0 else None
-        avg_daily_spend = spend / days if days > 0 else None
-        ctr = (clicks / imps * 100) if imps > 0 else None
-        cpm = (spend / imps * 1000) if imps > 0 else None
-
         raw_config = config.get("raw_config") or {}
         if isinstance(raw_config, str):
             raw_config = json.loads(raw_config)
@@ -124,16 +115,10 @@ class SnapshotsService:
             "excluded_geos": parse_list_payload(config.get("excluded_geos")),
             "state": config.get("state"),
         }
-        performance_data = {
-            "total_impressions": imps,
-            "total_clicks": clicks,
-            "total_spend_usd": spend,
-            "days_tracked": days,
-            "avg_daily_impressions": avg_daily_imps,
-            "avg_daily_spend_usd": avg_daily_spend,
-            "ctr_pct": ctr,
-            "cpm_usd": cpm,
-        }
+        config_data["maximum_qps"] = config.get("maximum_qps")
+        if config_data["maximum_qps"] is None:
+            config_data["maximum_qps"] = raw_config.get("maximumQps")
+        performance_data = self._metrics(perf)
 
         snapshot_id = await self._snapshots.create_snapshot(
             billing_id=billing_id,
@@ -188,15 +173,17 @@ class SnapshotsService:
             raise ValueError("before_snapshot_id must be positive")
 
         before_snapshot = await self._snapshots.get_snapshot(before_snapshot_id)
-        if not before_snapshot:
+        if not before_snapshot or before_snapshot["billing_id"] != billing_id:
             raise ValueError("Before snapshot not found")
 
+        anchor = before_snapshot.get("created_at") or datetime.now(timezone.utc)
+        start, end = self._window(before_start_date, before_end_date, anchor)
         comparison_id = await self._comparisons.create_comparison(
             billing_id=billing_id,
-            comparison_name=comparison_name,
+            comparison_name=comparison_name or "QPS comparison",
             before_snapshot_id=before_snapshot_id,
-            before_start_date=before_start_date,
-            before_end_date=before_end_date,
+            before_start_date=start,
+            before_end_date=end,
         )
         comparison = await self._comparisons.get_comparison(comparison_id)
         if not comparison:
@@ -226,3 +213,66 @@ class SnapshotsService:
         )
         self._write_cached_rows(self._COMPARISONS_LIST_CACHE, cache_key, rows)
         return rows
+
+    @staticmethod
+    def _metrics(perf: dict) -> dict:
+        days = perf.get("days_tracked") or 0
+        reached = int(perf.get("total_reached_queries") or 0)
+        imps = int(perf.get("total_impressions") or 0)
+        clicks = perf.get("total_clicks")
+        spend = perf.get("total_spend_usd")
+        win = max(0, min(100, 100 * imps / reached)) if reached else None
+        return {
+            **perf, "total_reached_queries": reached, "total_impressions": imps,
+            "avg_qps": reached / (86400 * days) if days else None,
+            "win_rate_pct": win, "waste_rate_pct": 100 - win if win is not None else None,
+            "avg_daily_impressions": imps / days if days else None,
+            "avg_daily_spend_usd": spend / days if days and spend is not None else None,
+            "ctr_pct": 100 * clicks / imps if imps and clicks is not None else None,
+            "cpm_usd": 1000 * spend / imps if imps and spend is not None else None,
+        }
+
+    @staticmethod
+    def _window(start, end, anchor):
+        end = date.fromisoformat(str(end)) if end else anchor.date() - timedelta(days=1)
+        start = date.fromisoformat(str(start)) if start else end - timedelta(days=6)
+        if start > end or end >= datetime.now(timezone.utc).date():
+            raise ValueError("Choose an ordered baseline of completed days")
+        return start, end
+
+    async def complete_comparison(self, comparison_id: int, billing_id: str) -> dict:
+        row = await self._comparisons.get_comparison(comparison_id)
+        if not row or row["billing_id"] != billing_id or row["status"] != "in_progress":
+            raise ValueError("No open comparison for this config")
+        start, end = self._window(row.get("before_start_date"), row.get("before_end_date"), row["created_at"])
+        # Skip the transition day. Delayed completion must measure the same experiment.
+        after = max(end, row["created_at"].date()) + timedelta(days=1)
+        last = after + (end - start)
+        if last >= datetime.now(timezone.utc).date():
+            raise ValueError(f"Wait for data through {last} before completing")
+        windows = []
+        for lo, hi in [(start, end), (after, last)]:
+            perf = await self._performance.get_performance_aggregates(billing_id, lo, hi)
+            if perf.get("days_tracked") != (hi - lo).days + 1:
+                raise ValueError(f"Incomplete coverage for {lo} through {hi}")
+            windows.append(self._metrics(perf))
+        before, post = windows
+        metrics = dict(before_start_date=start, before_end_date=end, after_start_date=after, after_end_date=last)
+        for key, name in [("total_reached_queries", "reached_queries"), ("total_impressions", "impressions"),
+                          ("total_spend_usd", "spend"), ("ctr_pct", "ctr"), ("cpm_usd", "cpm"),
+                          ("avg_qps", "avg_qps"), ("waste_rate_pct", "waste_rate")]:
+            x, y = before.get(key), post.get(key)
+            delta = y - x if x is not None and y is not None else None
+            if name == "waste_rate":
+                metrics["waste_rate_delta_pct"] = delta  # percentage points
+            else:
+                metrics["spend_delta_usd" if name == "spend" else name + "_delta"] = delta
+                metrics[name + "_delta_pct"] = 100 * delta / x if x and delta is not None else None
+        updated = await self._comparisons.complete_comparison(comparison_id, metrics)
+        if not updated:
+            raise ValueError("Comparison already closed")
+        self._COMPARISONS_LIST_CACHE.clear()
+        return updated
+
+    async def get_comparison(self, comparison_id: int) -> dict | None:
+        return await self._comparisons.get_comparison(comparison_id)

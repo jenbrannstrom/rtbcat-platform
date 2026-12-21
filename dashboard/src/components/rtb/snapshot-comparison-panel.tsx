@@ -6,6 +6,7 @@ import {
   getSnapshots,
   createSnapshot,
   getComparisons,
+  completeComparison,
   rollbackSnapshot,
   type PretargetingSnapshot,
   type SnapshotComparison,
@@ -167,7 +168,7 @@ function SnapshotCard({
         </div>
         <div>
           <div className="text-xs text-gray-500">{t.pretargeting.snapshotPanelSpend}</div>
-          <div className="font-semibold">{formatCurrency(snapshot.total_spend_usd)}</div>
+          <div className="font-semibold">{snapshot.total_spend_usd == null ? "—" : formatCurrency(snapshot.total_spend_usd)}</div>
         </div>
         <div>
           <div className="text-xs text-gray-500">{t.pretargeting.snapshotPanelCtr}</div>
@@ -254,6 +255,11 @@ function SnapshotCard({
 
 function ComparisonCard({ comparison }: { comparison: SnapshotComparison }) {
   const { t, language } = useTranslation();
+  const client = useQueryClient();
+  const complete = useMutation({
+    mutationFn: () => completeComparison(comparison.id),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['comparisons', comparison.billing_id] }),
+  });
   const isComplete = comparison.status === 'completed';
 
   return (
@@ -276,8 +282,16 @@ function ComparisonCard({ comparison }: { comparison: SnapshotComparison }) {
         </span>
       </div>
 
+      {comparison.status === "in_progress" && (
+        <button className="text-blue-700 disabled:opacity-50" disabled={complete.isPending}
+          onClick={() => complete.mutate()}>Complete Comparison</button>
+      )}
+      {complete.error && <p role="alert">{complete.error.message}</p>}
       {isComplete && (
         <div className="grid grid-cols-3 gap-3 text-center mt-3 pt-3 border-t">
+          <div>Reached<div>{comparison.reached_queries_delta?.toLocaleString() ?? "—"}</div></div>
+          <div>Avg QPS<div>{comparison.avg_qps_delta?.toFixed(3) ?? "—"}</div></div>
+          <div>Waste<div>{comparison.waste_rate_delta_pct == null ? "—" : comparison.waste_rate_delta_pct.toFixed(2) + " pp"}</div></div>
           <div>
             <div className="text-xs text-gray-500">{t.pretargeting.snapshotPanelImpressions}</div>
             <DeltaIndicator value={comparison.impressions_delta_pct} suffix="%" />
@@ -341,7 +355,7 @@ export function SnapshotComparisonPanel({ billing_id, configName }: SnapshotComp
   const restoreExecuteMutation = useMutation({
     mutationFn: async () => {
       if (!restoreSnapshot) throw new Error(t.pretargeting.snapshotPanelNoSnapshotSelected);
-      return rollbackSnapshot({ billing_id, snapshot_id: restoreSnapshot.id, dry_run: false });
+      return rollbackSnapshot({ billing_id, snapshot_id: restoreSnapshot.id, dry_run: false, reason: restoreReason.trim() });
     },
     onSuccess: async (result) => {
       const name = restoreSnapshot?.snapshot_name || t.pretargeting.snapshotNumber.replace('{id}', String(restoreSnapshot?.id));

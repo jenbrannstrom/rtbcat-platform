@@ -5,7 +5,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from api.dependencies import get_current_user, require_seat_admin_or_sudo
+from api.dependencies import get_store, require_billing_id_admin, get_current_user, require_seat_admin_or_sudo
 from services.auth_service import User
 from services.snapshots_service import SnapshotsService
 
@@ -26,7 +26,7 @@ async def create_pretargeting_snapshot(
 
     This captures:
     - Current config settings (geos, sizes, formats, etc.)
-    - Accumulated performance metrics up to now
+    - Performance over the last seven completed days
     - Computed averages (daily impressions, spend, CTR, CPM)
 
     Use this before making changes to track the "before" state.
@@ -40,28 +40,7 @@ async def create_pretargeting_snapshot(
             notes=request.notes,
         )
 
-        return SnapshotResponse(
-            id=row["id"],
-            billing_id=row["billing_id"],
-            snapshot_name=row["snapshot_name"],
-            snapshot_type=row["snapshot_type"],
-            state=row["state"],
-            included_formats=row["included_formats"],
-            included_platforms=row["included_platforms"],
-            included_sizes=row["included_sizes"],
-            included_geos=row["included_geos"],
-            excluded_geos=row["excluded_geos"],
-            total_impressions=row["total_impressions"],
-            total_clicks=row["total_clicks"],
-            total_spend_usd=row["total_spend_usd"],
-            days_tracked=row["days_tracked"],
-            avg_daily_impressions=row["avg_daily_impressions"],
-            avg_daily_spend_usd=row["avg_daily_spend_usd"],
-            ctr_pct=row["ctr_pct"],
-            cpm_usd=row["cpm_usd"],
-            created_at=row["created_at"],
-            notes=row["notes"],
-        )
+        return SnapshotResponse(**row)
 
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -87,28 +66,7 @@ async def list_pretargeting_snapshots(
         rows = await snapshot_service.list_snapshots(billing_id=billing_id, limit=limit)
 
         return [
-            SnapshotResponse(
-                id=row["id"],
-                billing_id=row["billing_id"],
-                snapshot_name=row["snapshot_name"],
-                snapshot_type=row["snapshot_type"],
-                state=row["state"],
-                included_formats=row["included_formats"],
-                included_platforms=row["included_platforms"],
-                included_sizes=row["included_sizes"],
-                included_geos=row["included_geos"],
-                excluded_geos=row["excluded_geos"],
-                total_impressions=row["total_impressions"],
-                total_clicks=row["total_clicks"],
-                total_spend_usd=row["total_spend_usd"],
-                days_tracked=row["days_tracked"],
-                avg_daily_impressions=row["avg_daily_impressions"],
-                avg_daily_spend_usd=row["avg_daily_spend_usd"],
-                ctr_pct=row["ctr_pct"],
-                cpm_usd=row["cpm_usd"],
-                created_at=row["created_at"],
-                notes=row["notes"],
-            )
+            SnapshotResponse(**row)
             for row in rows
         ]
 
@@ -129,7 +87,7 @@ async def create_comparison(
 
     This creates a comparison record linking to a "before" snapshot.
     After making changes to the config, use the complete endpoint to
-    capture the "after" snapshot and compute deltas.
+    compute deltas from the matching post-change window.
     """
     try:
         snapshot_service = SnapshotsService()
@@ -141,27 +99,7 @@ async def create_comparison(
             before_end_date=request.before_end_date,
         )
 
-        return ComparisonResponse(
-            id=row["id"],
-            billing_id=row["billing_id"],
-            comparison_name=row["comparison_name"],
-            before_snapshot_id=row["before_snapshot_id"],
-            after_snapshot_id=row["after_snapshot_id"],
-            before_start_date=row["before_start_date"],
-            before_end_date=row["before_end_date"],
-            after_start_date=row["after_start_date"],
-            after_end_date=row["after_end_date"],
-            impressions_delta=row["impressions_delta"],
-            impressions_delta_pct=row["impressions_delta_pct"],
-            spend_delta_usd=row["spend_delta_usd"],
-            spend_delta_pct=row["spend_delta_pct"],
-            ctr_delta_pct=row["ctr_delta_pct"],
-            cpm_delta_pct=row["cpm_delta_pct"],
-            status=row["status"],
-            conclusion=row["conclusion"],
-            created_at=row["created_at"],
-            completed_at=row["completed_at"],
-        )
+        return ComparisonResponse(**row)
 
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -192,27 +130,7 @@ async def list_comparisons(
         )
 
         return [
-            ComparisonResponse(
-                id=row["id"],
-                billing_id=row["billing_id"],
-                comparison_name=row["comparison_name"],
-                before_snapshot_id=row["before_snapshot_id"],
-                after_snapshot_id=row["after_snapshot_id"],
-                before_start_date=row["before_start_date"],
-                before_end_date=row["before_end_date"],
-                after_start_date=row["after_start_date"],
-                after_end_date=row["after_end_date"],
-                impressions_delta=row["impressions_delta"],
-                impressions_delta_pct=row["impressions_delta_pct"],
-                spend_delta_usd=row["spend_delta_usd"],
-                spend_delta_pct=row["spend_delta_pct"],
-                ctr_delta_pct=row["ctr_delta_pct"],
-                cpm_delta_pct=row["cpm_delta_pct"],
-                status=row["status"],
-                conclusion=row["conclusion"],
-                created_at=row["created_at"],
-                completed_at=row["completed_at"],
-            )
+            ComparisonResponse(**row)
             for row in rows
         ]
 
@@ -224,3 +142,19 @@ async def list_comparisons(
 
 
 # =============================================================================
+
+@router.post("/settings/pretargeting/comparisons/{comparison_id}/complete", response_model=ComparisonResponse)
+async def complete_comparison(
+    comparison_id: int,
+    user: User = Depends(require_seat_admin_or_sudo),
+    store=Depends(get_store),
+):
+    service = SnapshotsService()
+    row = await service.get_comparison(comparison_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Comparison not found")
+    await require_billing_id_admin(row["billing_id"], store=store, user=user)
+    try:
+        return ComparisonResponse(**await service.complete_comparison(comparison_id, row["billing_id"]))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc

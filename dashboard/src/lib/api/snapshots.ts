@@ -33,6 +33,10 @@ export interface SnapshotComparison {
   before_end_date: string;
   after_start_date: string | null;
   after_end_date: string | null;
+  reached_queries_delta: number | null;
+  reached_queries_delta_pct: number | null;
+  avg_qps_delta: number | null;
+  waste_rate_delta_pct: number | null;
   impressions_delta: number | null;
   impressions_delta_pct: number | null;
   spend_delta_usd: number | null;
@@ -122,4 +126,8 @@ export async function getComparisons(params?: {
   return fetchApi<SnapshotComparison[]>(
     `/settings/pretargeting/comparisons${query ? `?${query}` : ""}`
   );
+}
+
+export function completeComparison(id: number) {
+  return fetchApi<SnapshotComparison>(`/settings/pretargeting/comparisons/${id}/complete`, { method: "POST" });
 }

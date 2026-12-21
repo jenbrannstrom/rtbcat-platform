@@ -49,31 +49,41 @@ class PerformanceRepository:
             reached_queries,
         ))
 
-    async def get_performance_aggregates(self, billing_id: str) -> dict:
-        """Get performance aggregates for a billing ID from rtb_daily.
-
-        Returns zeros if no data found (fallback to performance_metrics removed
-        as that table lacks billing_id column).
-        """
-        perf = await pg_query_one(
+    async def get_performance_aggregates(self, billing_id: str, start=None, end=None) -> dict:
+        """Use complete calendar days. Join only one row per date from each source."""
+        row = await pg_query_one(
             """
-            SELECT
-                COUNT(DISTINCT metric_date) as days_tracked,
-                COALESCE(SUM(impressions), 0) as total_impressions,
-                COALESCE(SUM(clicks), 0) as total_clicks,
-                COALESCE(SUM(spend_micros), 0) / 1000000.0 as total_spend_usd
-            FROM rtb_daily
-            WHERE billing_id = %s
+            WITH bounds AS (
+                SELECT %s::text AS billing_id, COALESCE(%s::date, CURRENT_DATE - 7) AS lo,
+                       COALESCE(%s::date, CURRENT_DATE - 1) AS hi
+            ), delivery AS (
+                SELECT metric_date::date AS day, SUM(reached_queries) AS reached,
+                       SUM(impressions) AS imps
+                FROM pretarg_daily JOIN bounds USING (billing_id)
+                WHERE metric_date::date BETWEEN lo AND hi GROUP BY 1
+            ), costs AS (
+                SELECT metric_date::date AS day, SUM(spend_micros) AS micros
+                FROM pretarg_geo_daily JOIN bounds USING (billing_id)
+                WHERE metric_date::date BETWEEN lo AND hi GROUP BY 1
+            ), raw AS (
+                SELECT metric_date::date AS day, SUM(reached_queries) AS reached, SUM(impressions) AS imps,
+                       SUM(clicks) AS clicks, SUM(spend_micros) AS micros
+                FROM rtb_daily JOIN bounds USING (billing_id)
+                WHERE metric_date::date BETWEEN lo AND hi
+                  AND COALESCE(source_report, 'performance_detail') = 'performance_detail'
+                GROUP BY 1
+            )
+            SELECT COUNT(*) AS days_tracked,
+                   COALESCE(SUM(COALESCE(d.reached, r.reached)), 0)::bigint AS total_reached_queries,
+                   COALESCE(SUM(COALESCE(d.imps, r.imps)), 0)::bigint AS total_impressions,
+                   CASE WHEN COUNT(r.clicks) = COUNT(*) THEN SUM(r.clicks)::bigint END AS total_clicks,
+                   CASE WHEN COUNT(COALESCE(c.micros, r.micros)) = COUNT(*)
+                        THEN (SUM(COALESCE(c.micros, r.micros)) / 1000000.0)::float END AS total_spend_usd
+            FROM delivery d FULL JOIN raw r USING (day) LEFT JOIN costs c USING (day)
             """,
-            (billing_id,),
+            (billing_id, start, end),
         )
-
-        return {
-            "days_tracked": perf["days_tracked"] if perf else 0,
-            "total_impressions": perf["total_impressions"] if perf else 0,
-            "total_clicks": perf["total_clicks"] if perf else 0,
-            "total_spend_usd": perf["total_spend_usd"] if perf else 0,
-        }
+        return dict(row or {})
 
     async def get_creative_buyer_ids(
         self, creative_ids: list[str]
