@@ -454,7 +454,7 @@ class HomeAnalyticsService:
                     "billing_id": row["billing_id"],
                     "name": row.get("config_name") or f"Config {row['billing_id']}",
                     "reached": reached,
-                    "bids": bids_in_auction,
+                    "bids": row.get("total_bids") or 0,
                     "bids_in_auction": bids_in_auction,
                     **qps_rates(impressions, reached),
                     "impressions": impressions,

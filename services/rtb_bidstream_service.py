@@ -312,6 +312,9 @@ class RtbBidstreamService:
                 "bids": bids,
                 "win_rate": round(win_rate, 2),
                 "bid_rate": round(bid_rate, 2),
+                "auctions_won": row.get("auctions_won"),
+                "bids_in_auction": row.get("bids_in_auction"),
+                "bid_requests": row.get("bid_requests"),
                 "spend_usd": round(spend_micros / 1_000_000, 2),
                 "waste_pct": round(100 - win_rate, 2),
             })
@@ -370,6 +373,9 @@ class RtbBidstreamService:
                 "bids": bids,
                 "win_rate": round(win_rate, 2),
                 "bid_rate": round(bid_rate, 2),
+                "auctions_won": row.get("auctions_won"),
+                "bids_in_auction": row.get("bids_in_auction"),
+                "bid_requests": row.get("bid_requests"),
                 "waste_pct": round(100 - win_rate, 2),
             })
 

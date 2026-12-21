@@ -50,6 +50,8 @@ def _ensure_tables(conn) -> None:
             reached_queries BIGINT DEFAULT 0,
             impressions BIGINT DEFAULT 0,
             spend_micros BIGINT DEFAULT 0,
+            creative_format TEXT,
+            clicks BIGINT,
             PRIMARY KEY (metric_date, buyer_account_id, billing_id, creative_size)
         )
         """
@@ -248,7 +250,7 @@ def _refresh_canonical_reconciliation(
             1.0000
         FROM rtb_daily
         WHERE metric_date = ANY(%s::date[])
-          AND billing_id IS NOT NULL AND TRIM(billing_id) != ''
+          AND billing_id IS NOT NULL AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
           AND buyer_account_id IS NOT NULL AND buyer_account_id != ''
           AND country IS NOT NULL AND country != ''{buyer_filter}
         GROUP BY metric_date, buyer_account_id, billing_id, country
@@ -281,7 +283,7 @@ def _refresh_canonical_reconciliation(
             1.0000
         FROM rtb_daily
         WHERE metric_date = ANY(%s::date[])
-          AND billing_id IS NOT NULL AND TRIM(billing_id) != ''
+          AND billing_id IS NOT NULL AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
           AND buyer_account_id IS NOT NULL AND buyer_account_id != ''
           AND publisher_id IS NOT NULL AND publisher_id != ''{buyer_filter}
         GROUP BY metric_date, buyer_account_id, billing_id, publisher_id
@@ -447,6 +449,9 @@ async def refresh_config_breakdowns(
         client,
         sql=f"""
             SELECT
+                CASE WHEN COUNT(DISTINCT NULLIF(creative_format, '')) = 1 THEN MAX(creative_format)
+                     WHEN COUNT(DISTINCT NULLIF(creative_format, '')) > 1 THEN 'MIXED' END AS creative_format,
+                SUM(clicks) AS clicks,
                 metric_date,
                 buyer_account_id,
                 billing_id,
@@ -459,7 +464,7 @@ async def refresh_config_breakdowns(
               AND report_type = 'performance_detail'
               AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
               AND billing_id IS NOT NULL
-              AND TRIM(billing_id) != ''
+              AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
               AND buyer_account_id IS NOT NULL
               AND buyer_account_id != ''
               AND creative_size IS NOT NULL
@@ -491,7 +496,7 @@ async def refresh_config_breakdowns(
               AND report_type = 'performance_detail'
               AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
               AND billing_id IS NOT NULL
-              AND TRIM(billing_id) != ''
+              AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
               AND buyer_account_id IS NOT NULL
               AND buyer_account_id != ''
               AND country IS NOT NULL
@@ -524,7 +529,7 @@ async def refresh_config_breakdowns(
               AND report_type = 'performance_detail'
               AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
               AND billing_id IS NOT NULL
-              AND TRIM(billing_id) != ''
+              AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
               AND buyer_account_id IS NOT NULL
               AND buyer_account_id != ''
               AND publisher_id IS NOT NULL
@@ -557,7 +562,7 @@ async def refresh_config_breakdowns(
               AND report_type = 'performance_detail'
               AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
               AND billing_id IS NOT NULL
-              AND TRIM(billing_id) != ''
+              AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
               AND buyer_account_id IS NOT NULL
               AND buyer_account_id != ''
               AND creative_id IS NOT NULL
@@ -601,11 +606,13 @@ async def refresh_config_breakdowns(
             conn,
             sql=(
                 "INSERT INTO config_size_daily "
-                "(metric_date, buyer_account_id, billing_id, creative_size, reached_queries, "
-                "impressions, spend_micros) VALUES (%s, %s, %s, %s, %s, %s, %s)"
+                "(creative_format, clicks, metric_date, buyer_account_id, billing_id, creative_size, reached_queries, "
+                "impressions, spend_micros) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
             ),
             rows=[
                 (
+                    getattr(row, "creative_format", None),
+                    getattr(row, "clicks", None),
                     _format_date(row.metric_date),
                     _clean_text(row.buyer_account_id),
                     _clean_text(row.billing_id),
@@ -684,7 +691,7 @@ async def refresh_config_breakdowns(
                 COALESCE(SUM(spend_micros), 0)
             FROM rtb_daily
             WHERE metric_date = ANY(%s::date[])
-              AND billing_id IS NOT NULL AND TRIM(billing_id) != ''
+              AND billing_id IS NOT NULL AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
               AND publisher_id IS NOT NULL AND publisher_id != ''
               AND buyer_account_id IS NOT NULL AND buyer_account_id != ''{fallback_buyer}
             GROUP BY metric_date, buyer_account_id, billing_id, publisher_id
@@ -732,7 +739,7 @@ async def refresh_config_breakdowns(
                 COALESCE(SUM(spend_micros), 0)
             FROM rtb_daily
             WHERE metric_date = ANY(%s::date[])
-              AND billing_id IS NOT NULL AND TRIM(billing_id) != ''
+              AND billing_id IS NOT NULL AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown')
               AND buyer_account_id IS NOT NULL AND buyer_account_id != ''
               AND creative_id IS NOT NULL AND creative_id != ''{fallback_buyer}
             GROUP BY metric_date, buyer_account_id, billing_id, creative_id

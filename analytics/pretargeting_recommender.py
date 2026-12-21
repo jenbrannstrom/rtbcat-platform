@@ -7,12 +7,12 @@ Goal: Maximize QPS efficiency with minimal configs.
 
 from dataclasses import dataclass, field
 import os
-from typing import Optional
+
 
 import psycopg
 from psycopg.rows import dict_row
 
-from .geo_waste_analyzer import COUNTRY_CODES
+from .geo_waste_analyzer import GeoWasteAnalyzer
 
 
 @dataclass
@@ -59,177 +59,42 @@ class PretargetingRecommender:
         self,
         days: int = 7,
         max_configs: int = 10,
+        *, buyer_id: str,
     ) -> PretargetingRecommendation:
-        """
-        Analyze traffic and generate optimal pretargeting configs.
-
-        Strategy:
-        1. Find all sizes you have approved creatives for
-        2. Find all geos with reasonable performance
-        3. Group by format (BANNER, VIDEO, NATIVE)
-        4. Create configs that maximize coverage with minimal waste
-        """
-        conn = psycopg.connect(self.dsn, row_factory=dict_row)
-
-        configs = []
-        priority = 1
-
-        # Get approved creative stats by format
-        format_data = {}
-        cursor = conn.execute("""
-            SELECT
-                c.format,
-                COUNT(*) as creative_count,
-                STRING_AGG(DISTINCT c.canonical_size, ',') as sizes
-            FROM creatives c
-            WHERE c.approval_status = 'APPROVED'
-            GROUP BY c.format
-            ORDER BY creative_count DESC
-        """)
-        for row in cursor:
-            format_data[row['format']] = {
-                'count': row['creative_count'],
-                'sizes': [s for s in (row['sizes'] or '').split(',') if s],
-            }
-
-        # Get traffic by format with geo breakdown
-        format_traffic = {}
-        cursor = conn.execute("""
-            SELECT
-                c.format,
-                pm.geography,
-                SUM(pm.impressions) as impressions,
-                SUM(pm.spend_micros) / 1000000.0 as spend_usd,
-                SUM(pm.clicks) as clicks
-            FROM performance_metrics pm
-            JOIN creatives c ON pm.creative_id = c.id
-            WHERE pm.metric_date >= CURRENT_DATE - %s::interval
-              AND pm.geography IS NOT NULL
-            GROUP BY c.format, pm.geography
-            ORDER BY impressions DESC
-        """, [f"{int(days)} days"])
-
-        for row in cursor:
-            fmt = row['format']
-            if fmt not in format_traffic:
-                format_traffic[fmt] = {
-                    'total_impressions': 0,
-                    'total_spend': 0,
-                    'geos': {},
-                }
-            format_traffic[fmt]['total_impressions'] += row['impressions']
-            format_traffic[fmt]['total_spend'] += row['spend_usd'] or 0
-            format_traffic[fmt]['geos'][row['geography']] = {
-                'impressions': row['impressions'],
-                'spend': row['spend_usd'] or 0,
-                'clicks': row['clicks'],
-            }
-
-        # Calculate average CTR per format
-        total_impressions = 0
-        total_clicks = 0
-        cursor = conn.execute("""
-            SELECT SUM(impressions) as imps, SUM(clicks) as clicks
-            FROM performance_metrics
-            WHERE metric_date >= CURRENT_DATE - %s::interval
-        """, [f"{int(days)} days"])
-        row = cursor.fetchone()
-        if row:
-            total_impressions = row['imps'] or 0
-            total_clicks = row['clicks'] or 0
-        avg_ctr = (total_clicks / total_impressions * 100) if total_impressions > 0 else 0
-
-        conn.close()
-
-        # Determine geos to include (good performance) and exclude (poor performance)
-        good_geos = set()
-        bad_geos = set()
-
-        for fmt, traffic in format_traffic.items():
-            for geo, stats in traffic['geos'].items():
-                if stats['impressions'] < 100:
-                    continue
-                ctr = (stats['clicks'] / stats['impressions'] * 100) if stats['impressions'] > 0 else 0
-                if ctr < avg_ctr * 0.5 and stats['spend'] > 10:
-                    # Low CTR with significant spend
-                    bad_geos.add(geo)
-                elif ctr >= avg_ctr * 0.8:
-                    # Good CTR
-                    good_geos.add(geo)
-
-        # Remove any geo that's in both (edge case)
-        good_geos -= bad_geos
-
-        # Generate configs by format
-        for fmt in sorted(format_data.keys(), key=lambda f: format_data[f]['count'], reverse=True):
-            if priority > max_configs:
-                break
-
-            traffic = format_traffic.get(fmt, {})
-            sizes = format_data[fmt]['sizes']
-
-            # Get country codes
-            include_geo_codes = []
-            for geo in good_geos:
-                code = COUNTRY_CODES.get(geo, geo[:2] if geo else 'XX')
-                include_geo_codes.append(code)
-
-            exclude_geo_codes = []
-            for geo in bad_geos:
-                code = COUNTRY_CODES.get(geo, geo[:2] if geo else 'XX')
-                exclude_geo_codes.append(code)
-
-            configs.append(PretargetingConfig(
-                name=f"{fmt.title()} - Primary Traffic",
-                description=f"Target {fmt.lower()} traffic from high-performing geos. {format_data[fmt]['count']} approved creatives.",
-                priority=priority,
-                included_sizes=sizes[:20] if sizes else [],
-                excluded_sizes=[],
-                included_geos=sorted(include_geo_codes)[:20],
-                excluded_geos=sorted(exclude_geo_codes),
-                included_formats=[fmt],
-                estimated_impressions=traffic.get('total_impressions', 0),
-                estimated_spend_usd=traffic.get('total_spend', 0),
-                estimated_waste_reduction_pct=len(bad_geos) / (len(good_geos) + len(bad_geos)) * 100 if (good_geos or bad_geos) else 0,
-            ))
-            priority += 1
-
-        # Add catch-all config if room
-        if priority <= max_configs and len(format_data) > 1:
-            all_formats = list(format_data.keys())
-            include_geo_codes = sorted([COUNTRY_CODES.get(g, g[:2]) for g in good_geos])[:20]
-
-            configs.append(PretargetingConfig(
-                name="Catch-All - All Formats",
-                description=f"Catch remaining traffic across all {len(all_formats)} formats.",
-                priority=priority,
-                included_sizes=[],  # Accept all sizes
-                included_geos=include_geo_codes,
-                excluded_geos=sorted([COUNTRY_CODES.get(g, g[:2]) for g in bad_geos]),
-                included_formats=all_formats,
-                estimated_impressions=sum(t.get('total_impressions', 0) for t in format_traffic.values()),
-                estimated_spend_usd=sum(t.get('total_spend', 0) for t in format_traffic.values()),
-            ))
-
-        # Calculate total waste reduction
-        total_waste_reduction = 0
-        if bad_geos and (good_geos or bad_geos):
-            total_waste_reduction = len(bad_geos) / (len(good_geos) + len(bad_geos)) * 100
-
-        # Generate summary
-        summary_parts = []
-        if configs:
-            summary_parts.append(f"{len(configs)} pretargeting configs recommended")
-        if bad_geos:
-            summary_parts.append(f"Exclude {len(bad_geos)} underperforming geos")
-        if good_geos:
-            summary_parts.append(f"Target {len(good_geos)} high-performing geos")
-
+        if not buyer_id:
+            raise ValueError("buyer_id is required")
+        summary = GeoWasteAnalyzer(self.dsn).analyze(days, buyer_id=buyer_id)
+        excluded = sorted({g.country_code for g in summary.geo_breakdown if g.recommendation == "EXCLUDE"})
+        with psycopg.connect(self.dsn, row_factory=dict_row) as conn:
+            rows = conn.execute("""
+                WITH delivered AS (
+                    SELECT creative_id, SUM(impressions) AS imps, SUM(spend_micros) AS micros
+                    FROM pretarg_creative_daily
+                    WHERE buyer_account_id = %s
+                      AND metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE
+                    GROUP BY creative_id
+                )
+                SELECT c.format, ARRAY_AGG(DISTINCT c.canonical_size ORDER BY c.canonical_size) AS sizes,
+                       SUM(d.imps) AS imps, SUM(d.micros) AS micros
+                FROM creatives c LEFT JOIN delivered d ON c.id = d.creative_id
+                WHERE c.buyer_id = %s AND c.approval_status = 'APPROVED' AND c.format IS NOT NULL
+                GROUP BY c.format ORDER BY COUNT(*) DESC, c.format LIMIT %s
+            """, (buyer_id, days, buyer_id, max_configs)).fetchall()
+        configs = [
+            PretargetingConfig(
+                name=f"{row['format']} traffic", priority=index,
+                description="Approved sizes with seat-wide zero-delivery geos for review.",
+                included_sizes=[size for size in row["sizes"] if size],
+                excluded_geos=excluded, included_formats=[row["format"]],
+                estimated_impressions=int(row["imps"] or 0),
+                estimated_spend_usd=float(row["micros"] or 0) / 1_000_000,
+                estimated_waste_reduction_pct=summary.estimated_waste_pct,
+            ) for index, row in enumerate(rows, 1)
+        ]
         return PretargetingRecommendation(
-            config_limit=max_configs,
-            configs=configs,
-            total_estimated_waste_reduction_pct=total_waste_reduction,
-            summary=". ".join(summary_parts) + "." if summary_parts else "No recommendations available.",
+            config_limit=max_configs, configs=configs,
+            total_estimated_waste_reduction_pct=summary.estimated_waste_pct if configs else 0,
+            summary=f"{len(configs)} formats available. Review {len(excluded)} zero-delivery countries.",
         )
 
     def get_config_as_json(self, config: PretargetingConfig) -> dict:

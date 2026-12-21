@@ -79,7 +79,7 @@ async def get_size_coverage(
             analyzer.analyze,
             days,
             billing_id=billing_id,
-            billing_ids=billing_ids if billing_ids else None,
+            billing_ids=billing_ids,
             buyer_id=resolved_buyer_id,
         )
         return {
@@ -97,11 +97,12 @@ async def get_size_coverage(
                     "size": g.size,
                     "format": g.format,
                     "queries_received": g.queries_received,
+                    "impressions_won": g.impressions_won,
                     "daily_estimate": g.estimated_daily_queries,
                     "percent_of_traffic": round(g.percent_of_total_traffic, 1),
                     "recommendation": g.recommendation,
                 }
-                for g in summary.gaps[:20]
+                for g in summary.gaps
             ],
             "covered_sizes": [
                 {
@@ -111,9 +112,9 @@ async def get_size_coverage(
                     "impressions": s["impressions"],
                     "spend_usd": round(s["spend_usd"], 2),
                     "creative_count": s["creative_count"],
-                    "ctr_pct": round(s["ctr"], 2),
+                    "ctr_pct": round(s["ctr"], 2) if s["ctr"] is not None else None,
                 }
-                for s in summary.covered_sizes[:20]
+                for s in summary.covered_sizes
             ],
         }
     except HTTPException:
@@ -154,7 +155,8 @@ async def get_geo_waste(
         summary = await asyncio.to_thread(
             analyzer.analyze,
             days,
-            billing_ids=billing_ids if billing_ids else None,
+            billing_ids=billing_ids,
+            buyer_id=resolved_buyer_id,
         )
         return {
             "period_days": days,
@@ -170,6 +172,9 @@ async def get_geo_waste(
             "geos": [
                 {
                     "country": g.country_name,
+                    "reached_queries": g.reached_queries,
+                    "qps_waste_pct": g.qps_waste_pct,
+                    "has_click_data": False,
                     "code": g.country_code,
                     "impressions": g.impressions,
                     "clicks": g.clicks,
@@ -193,6 +198,8 @@ async def get_geo_waste(
 async def get_pretargeting_recommendations(
     days: int = Query(7, ge=1, le=90),
     max_configs: int = Query(10, ge=1, le=10),
+    buyer_id: Optional[str] = Query(None),
+    store=Depends(get_store),
     user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """
@@ -202,9 +209,12 @@ async def get_pretargeting_recommendations(
     maximum QPS efficiency.
     """
     try:
+        buyer_id = await resolve_buyer_id(buyer_id, store=store, user=user)
+        if not buyer_id:
+            raise HTTPException(status_code=400, detail="Select a buyer account")
         import os
         recommender = PretargetingRecommender(os.getenv("POSTGRES_SERVING_DSN", ""))
-        recommendation = recommender.generate_recommendations(days, max_configs)
+        recommendation = await asyncio.to_thread(recommender.generate_recommendations, days, max_configs, buyer_id=buyer_id)
         return {
             "config_limit": recommendation.config_limit,
             "summary": recommendation.summary,
@@ -255,13 +265,14 @@ async def get_qps_summary(
             asyncio.to_thread(
                 size_analyzer.analyze,
                 days,
-                billing_ids=billing_ids if billing_ids else None,
+                billing_ids=billing_ids,
                 buyer_id=resolved_buyer_id,
             ),
             asyncio.to_thread(
                 geo_analyzer.analyze,
                 days,
-                billing_ids=billing_ids if billing_ids else None,
+                billing_ids=billing_ids,
+                buyer_id=resolved_buyer_id,
             ),
         )
 
@@ -300,6 +311,8 @@ async def get_qps_summary(
 @router.get("/analytics/geo-pretargeting-config", tags=["QPS Analytics"])
 async def get_geo_pretargeting_config(
     days: int = Query(7, ge=1, le=90),
+    buyer_id: Optional[str] = Query(None),
+    store=Depends(get_store),
     user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """
@@ -308,9 +321,12 @@ async def get_geo_pretargeting_config(
     Returns include and exclude lists for geo targeting.
     """
     try:
+        buyer_id = await resolve_buyer_id(buyer_id, store=store, user=user)
+        if not buyer_id:
+            raise HTTPException(status_code=400, detail="Select a buyer account")
         import os
         analyzer = GeoWasteAnalyzer(os.getenv("POSTGRES_SERVING_DSN", ""))
-        config = analyzer.get_pretargeting_geo_config(days)
+        config = await asyncio.to_thread(analyzer.get_pretargeting_geo_config, days, buyer_id=buyer_id)
         return {
             "period_days": days,
             "include_geos": config["include"],

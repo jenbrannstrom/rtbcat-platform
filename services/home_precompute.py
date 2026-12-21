@@ -77,6 +77,7 @@ HOME_TABLES_SQL = [
         impressions BIGINT DEFAULT 0,
         bids_in_auction BIGINT DEFAULT 0,
         auctions_won BIGINT DEFAULT 0,
+        bids BIGINT,
         PRIMARY KEY (metric_date, buyer_account_id, billing_id)
     )
     """,
@@ -87,6 +88,8 @@ HOME_TABLES_SQL = [
         creative_size TEXT NOT NULL,
         reached_queries BIGINT DEFAULT 0,
         impressions BIGINT DEFAULT 0,
+        creative_format TEXT,
+        clicks BIGINT,
         PRIMARY KEY (metric_date, buyer_account_id, creative_size)
     )
     """,
@@ -243,6 +246,7 @@ async def refresh_home_summaries(
         client,
         sql=f"""
             SELECT
+                SUM(bids) AS bids,
                 metric_date,
                 buyer_account_id,
                 billing_id,
@@ -257,7 +261,7 @@ async def refresh_home_summaries(
               AND buyer_account_id IS NOT NULL
               AND buyer_account_id != ''
               AND billing_id IS NOT NULL
-              AND TRIM(billing_id) != ''{buyer_clause}
+              AND LOWER(TRIM(billing_id)) NOT IN ('', 'unknown'){buyer_clause}
             GROUP BY metric_date, buyer_account_id, billing_id
         """,
         params=[
@@ -273,6 +277,9 @@ async def refresh_home_summaries(
         client,
         sql=f"""
             SELECT
+                CASE WHEN COUNT(DISTINCT NULLIF(creative_format, '')) = 1 THEN MAX(creative_format)
+                     WHEN COUNT(DISTINCT NULLIF(creative_format, '')) > 1 THEN 'MIXED' END AS creative_format,
+                SUM(clicks) AS clicks,
                 metric_date,
                 buyer_account_id,
                 creative_size,
@@ -396,11 +403,12 @@ async def refresh_home_summaries(
             conn,
             sql=(
                 "INSERT INTO home_config_daily "
-                "(metric_date, buyer_account_id, billing_id, reached_queries, impressions, "
-                "bids_in_auction, auctions_won) VALUES (%s, %s, %s, %s, %s, %s, %s)"
+                "(bids, metric_date, buyer_account_id, billing_id, reached_queries, impressions, "
+                "bids_in_auction, auctions_won) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
             ),
             rows=[
                 (
+                    getattr(row, "bids", None),
                     _format_date(row.metric_date),
                     row.buyer_account_id,
                     row.billing_id,
@@ -432,7 +440,7 @@ async def refresh_home_summaries(
             CROSS JOIN UNNEST(%s::text[]) AS d
             WHERE pc.state = 'ACTIVE'
               AND pc.billing_id IS NOT NULL
-              AND pc.billing_id != ''{gap_fill_buyer}
+              AND LOWER(TRIM(pc.billing_id)) NOT IN ('', 'unknown'){gap_fill_buyer}
             ON CONFLICT (metric_date, buyer_account_id, billing_id) DO NOTHING
             """,
             tuple(gap_fill_params),
@@ -442,11 +450,13 @@ async def refresh_home_summaries(
             conn,
             sql=(
                 "INSERT INTO home_size_daily "
-                "(metric_date, buyer_account_id, creative_size, reached_queries, impressions) "
-                "VALUES (%s, %s, %s, %s, %s)"
+                "(creative_format, clicks, metric_date, buyer_account_id, creative_size, reached_queries, impressions) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s)"
             ),
             rows=[
                 (
+                    getattr(row, "creative_format", None),
+                    getattr(row, "clicks", None),
                     _format_date(row.metric_date),
                     row.buyer_account_id,
                     row.creative_size,

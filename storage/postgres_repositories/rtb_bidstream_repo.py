@@ -125,6 +125,7 @@ class RtbBidstreamRepository:
                 publisher_id,
                 MAX(publisher_name) AS publisher_name,
                 COUNT(DISTINCT metric_date) AS days_with_data,
+                CASE WHEN COUNT(bids_in_auction) = COUNT(*) THEN SUM(bids_in_auction) END AS bids_in_auction,
                 SUM(reached_queries) as reached,
                 SUM(impressions) as impressions,
                 SUM(bids) as total_bids,
@@ -206,6 +207,7 @@ class RtbBidstreamRepository:
             SELECT
                 country,
                 COUNT(DISTINCT metric_date) AS days_with_data,
+                CASE WHEN COUNT(bids_in_auction) = COUNT(*) THEN SUM(bids_in_auction) END AS bids_in_auction,
                 SUM(reached_queries) as reached,
                 SUM(impressions) as impressions,
                 SUM(bids) as total_bids,

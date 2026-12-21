@@ -51,6 +51,7 @@ RTB_TABLES_SQL = [
         successful_responses INTEGER DEFAULT 0,
         bid_requests INTEGER DEFAULT 0,
         auctions_won INTEGER DEFAULT 0,
+        bids_in_auction BIGINT,
         PRIMARY KEY (metric_date, buyer_account_id, publisher_id)
     )
     """,
@@ -65,6 +66,7 @@ RTB_TABLES_SQL = [
         successful_responses INTEGER DEFAULT 0,
         bid_requests INTEGER DEFAULT 0,
         auctions_won INTEGER DEFAULT 0,
+        bids_in_auction BIGINT,
         PRIMARY KEY (metric_date, buyer_account_id, country)
     )
     """,
@@ -314,6 +316,7 @@ async def refresh_rtb_summaries(
     publisher_rows = _run_rtb_query(
         sql=f"""
             SELECT
+                SUM(bids_in_auction) AS bids_in_auction,
                 metric_date,
                 COALESCE(buyer_account_id, '') AS buyer_account_id,
                 publisher_id,
@@ -347,6 +350,7 @@ async def refresh_rtb_summaries(
     geo_rows = _run_rtb_query(
         sql=f"""
             SELECT
+                SUM(bids_in_auction) AS bids_in_auction,
                 metric_date,
                 COALESCE(buyer_account_id, '') AS buyer_account_id,
                 country,
@@ -621,12 +625,13 @@ async def refresh_rtb_summaries(
             conn,
             sql=(
                 "INSERT INTO rtb_publisher_daily "
-                "(metric_date, buyer_account_id, publisher_id, publisher_name, reached_queries, "
+                "(bids_in_auction, metric_date, buyer_account_id, publisher_id, publisher_name, reached_queries, "
                 "impressions, bids, successful_responses, bid_requests, auctions_won) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
             ),
             rows=[
                 (
+                    getattr(row, "bids_in_auction", None),
                     _format_date(row.metric_date),
                     row.buyer_account_id,
                     row.publisher_id,
@@ -645,12 +650,13 @@ async def refresh_rtb_summaries(
             conn,
             sql=(
                 "INSERT INTO rtb_geo_daily "
-                "(metric_date, buyer_account_id, country, reached_queries, impressions, bids, "
+                "(bids_in_auction, metric_date, buyer_account_id, country, reached_queries, impressions, bids, "
                 "successful_responses, bid_requests, auctions_won) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
             ),
             rows=[
                 (
+                    getattr(row, "bids_in_auction", None),
                     _format_date(row.metric_date),
                     row.buyer_account_id,
                     row.country,

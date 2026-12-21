@@ -292,19 +292,16 @@ class TrafficWasteAnalyzer:
             Dictionary mapping canonical_size to request count and raw sizes.
         """
         query = """
-            SELECT
-                canonical_size,
-                raw_size,
-                SUM(request_count) as request_count,
-                buyer_id
-            FROM rtb_traffic
-            WHERE date >= date('now', ?)
+            SELECT creative_size AS canonical_size, creative_size AS raw_size,
+                   SUM(reached_queries) AS request_count
+            FROM seat_size_daily
+            WHERE metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE
         """
-        params: list = [f"-{days} days"]
+        params: list = [days]
         if buyer_id:
-            query += " AND buyer_id = ?"
+            query += " AND buyer_account_id = %s"
             params.append(buyer_id)
-        query += " GROUP BY canonical_size, raw_size, buyer_id"
+        query += " GROUP BY creative_size"
         traffic_data = await db_query(query, tuple(params))
 
         traffic: Dict[str, dict] = {}
@@ -618,7 +615,7 @@ class TrafficWasteAnalyzer:
                         ),
                     ))
 
-            perf_params: list = [f"-{days} days"]
+            perf_params: list = [days]
             perf_params.extend(buyer_params)
             perf_rows = await db_query(f"""
                 SELECT c.id, c.format,
@@ -626,8 +623,8 @@ class TrafficWasteAnalyzer:
                        COALESCE(SUM(pm.impressions), 0) as impressions,
                        COALESCE(SUM(pm.spend_micros), 0) as spend
                 FROM creatives c
-                LEFT JOIN performance_metrics pm ON c.id = pm.creative_id
-                  AND pm.metric_date >= date('now', ?)
+                JOIN pretarg_creative_daily pm ON c.id = pm.creative_id AND c.buyer_id = pm.buyer_account_id
+                  AND pm.metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE
                 WHERE 1=1 {buyer_filter}
                 GROUP BY c.id, c.format
                 HAVING COALESCE(SUM(pm.reached_queries), 0) > 1000

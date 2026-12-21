@@ -200,9 +200,10 @@ class HomeAnalyticsRepository:
                     billing_id,
                     SUM(reached_queries) AS total_reached,
                     SUM(impressions) AS total_impressions,
+                    SUM(bids) AS total_bids,
                     SUM(bids_in_auction) AS total_bids_in_auction,
                     SUM(auctions_won) AS total_auctions_won
-                FROM pretarg_daily
+                FROM home_config_daily
                 WHERE metric_date BETWEEN %s AND %s{buyer_filter}
                   AND billing_id IS NOT NULL
                   AND LOWER(BTRIM(billing_id)) NOT IN ('', 'unknown')
@@ -212,6 +213,7 @@ class HomeAnalyticsRepository:
                 billing_id,
                 total_reached,
                 total_impressions,
+                total_bids,
                 total_bids_in_auction,
                 total_auctions_won,
                 SUM(total_reached) OVER () AS overall_total_reached,

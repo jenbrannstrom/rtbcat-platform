@@ -18,7 +18,7 @@ class SizeCoverageGap:
     size: str
     format: str
     queries_received: int          # From rtb_daily.reached_queries or proxy
-    impressions_won: int           # From performance_metrics.impressions
+    impressions_won: int           # Delivered impressions in the reporting window
     estimated_daily_queries: int
     percent_of_total_traffic: float
     recommendation: str            # "BLOCK_IN_PRETARGETING", "CONSIDER_ADDING_CREATIVE", "LOW_PRIORITY"
@@ -82,6 +82,11 @@ class SizeCoverageAnalyzer:
             creative_sizes = {}  # size -> {format, count}
             creative_params = []
             creative_filter = ""
+            if billing_ids is not None and not buyer_id:
+                creative_filter = """ AND buyer_id IN (
+                    SELECT DISTINCT buyer_account_id FROM pretarg_daily WHERE billing_id = ANY(%s)
+                )"""
+                creative_params.append(billing_ids)
             if buyer_id:
                 creative_filter = " AND buyer_id = %s"
                 creative_params.append(buyer_id)
@@ -145,7 +150,9 @@ class SizeCoverageAnalyzer:
 
             billing_filter = ""
             params: list = [days]
-            if billing_ids:
+            if billing_ids == []:
+                billing_filter = " AND FALSE"
+            elif billing_ids:
                 placeholders = ",".join("%s" for _ in billing_ids)
                 billing_filter = f" AND billing_id IN ({placeholders})"
                 params.extend(billing_ids)
@@ -159,19 +166,20 @@ class SizeCoverageAnalyzer:
 
             used_precompute = False
             pretarg_size_table = self._resolve_precompute_table(
-                conn, "pretarg_size_daily", "config_size_daily"
+                conn, "config_size_daily", "pretarg_size_daily"
             )
             if pretarg_size_table:
                 cursor = conn.execute(f"""
                     SELECT
                         creative_size as size,
-                        'BANNER' as format,
+                        CASE WHEN COUNT(DISTINCT creative_format) > 1 THEN 'MIXED'
+                             ELSE COALESCE(MAX(creative_format), 'UNKNOWN') END as format,
                         COALESCE(SUM(reached_queries), 0) as total_reached,
                         COALESCE(SUM(impressions), 0) as total_impressions,
                         COALESCE(SUM(spend_micros), 0) / 1000000.0 as spend_usd,
-                        0 as clicks
+                        CASE WHEN COUNT(clicks) = COUNT(*) THEN SUM(clicks) END as clicks
                     FROM {pretarg_size_table}
-                    WHERE metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')
+                    WHERE metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE
                       AND creative_size IS NOT NULL
                       AND creative_size != ''
                     {billing_filter}
@@ -187,7 +195,7 @@ class SizeCoverageAnalyzer:
                         'reached_queries': int(row['total_reached'] or 0),
                         'impressions': int(row['total_impressions'] or 0),
                         'spend_usd': float(row['spend_usd'] or 0),
-                        'clicks': int(row['clicks'] or 0),
+                        'clicks': int(row['clicks']) if row['clicks'] is not None else None,
                     }
                 if traffic_by_size:
                     used_precompute = True
@@ -200,7 +208,7 @@ class SizeCoverageAnalyzer:
                                 creative_size as size,
                                 COUNT(DISTINCT creative_id) as creative_count
                             FROM {pretarg_creative_table}
-                            WHERE metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')
+                            WHERE metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE
                               AND creative_size IS NOT NULL
                               AND creative_size != ''
                             {billing_filter}
@@ -208,12 +216,11 @@ class SizeCoverageAnalyzer:
                             GROUP BY creative_size
                         """, params)
                         for row in cursor:
-                            key = f"{row['size']}|BANNER"
-                            creative_counts_from_traffic[key] = int(row['creative_count'] or 0)
+                            creative_counts_from_traffic[row["size"]] = int(row["creative_count"] or 0)
 
-            if not traffic_by_size and not billing_id:
+            if not traffic_by_size and not billing_id and (buyer_id or billing_ids is None):
                 seat_size_table = self._resolve_precompute_table(
-                    conn, "seat_size_daily", "home_size_daily"
+                    conn, "home_size_daily", "seat_size_daily"
                 )
                 if seat_size_table:
                     seat_params: list = [days]
@@ -224,13 +231,14 @@ class SizeCoverageAnalyzer:
                     cursor = conn.execute(f"""
                         SELECT
                             creative_size as size,
-                            'BANNER' as format,
+                            CASE WHEN COUNT(DISTINCT creative_format) > 1 THEN 'MIXED'
+                             ELSE COALESCE(MAX(creative_format), 'UNKNOWN') END as format,
                             COALESCE(SUM(reached_queries), 0) as total_reached,
                             COALESCE(SUM(impressions), 0) as total_impressions,
                             0.0 as spend_usd,
-                            0 as clicks
+                            CASE WHEN COUNT(clicks) = COUNT(*) THEN SUM(clicks) END as clicks
                         FROM {seat_size_table}
-                        WHERE metric_date::date >= (CURRENT_DATE - %s * INTERVAL '1 day')
+                        WHERE metric_date::date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE
                           AND creative_size IS NOT NULL
                           AND creative_size != ''
                         {seat_buyer_filter}
@@ -245,7 +253,7 @@ class SizeCoverageAnalyzer:
                             'reached_queries': int(row['total_reached'] or 0),
                             'impressions': int(row['total_impressions'] or 0),
                             'spend_usd': float(row['spend_usd'] or 0),
-                            'clicks': int(row['clicks'] or 0),
+                            'clicks': int(row['clicks']) if row['clicks'] is not None else None,
                         }
                     if traffic_by_size:
                         used_precompute = True
@@ -260,7 +268,8 @@ class SizeCoverageAnalyzer:
                         SUM(COALESCE(spend_micros, 0)) / 1000000.0 as spend_usd,
                         SUM(COALESCE(clicks, 0)) as clicks
                     FROM rtb_daily
-                    WHERE metric_date >= CURRENT_DATE - (%s * INTERVAL '1 day')
+                    WHERE metric_date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE
+                      AND source_report = 'performance_detail'
                       AND creative_size IS NOT NULL
                       AND creative_size != ''
                     {billing_filter}
@@ -277,7 +286,7 @@ class SizeCoverageAnalyzer:
                         'reached_queries': int(row['total_reached'] or 0),
                         'impressions': int(row['total_impressions'] or 0),
                         'spend_usd': float(row['spend_usd'] or 0),
-                        'clicks': int(row['clicks'] or 0),
+                        'clicks': int(row['clicks']) if row['clicks'] is not None else None,
                     }
 
                 cursor = conn.execute(f"""
@@ -286,7 +295,8 @@ class SizeCoverageAnalyzer:
                         COALESCE(creative_format, 'BANNER') as format,
                         COUNT(DISTINCT creative_id) as creative_count
                     FROM rtb_daily
-                    WHERE metric_date >= CURRENT_DATE - (%s * INTERVAL '1 day')
+                    WHERE metric_date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE
+                      AND source_report = 'performance_detail'
                       AND creative_size IS NOT NULL
                       AND creative_size != ''
                     {billing_filter}
@@ -294,12 +304,10 @@ class SizeCoverageAnalyzer:
                     GROUP BY creative_size, COALESCE(creative_format, 'BANNER')
                 """, params)
                 for row in cursor:
-                    key = f"{row['size']}|{row['format']}"
-                    creative_counts_from_traffic[key] = int(row['creative_count'] or 0)
+                    creative_counts_from_traffic[row["size"]] = int(row["creative_count"] or 0)
 
         # Calculate coverage using reached_queries (the actual QPS metric)
         total_reached = sum(t['reached_queries'] for t in traffic_by_size.values())
-        total_impressions = sum(t['impressions'] for t in traffic_by_size.values())
 
         covered_sizes = []
         gaps = []
@@ -311,9 +319,12 @@ class SizeCoverageAnalyzer:
         for key, traffic in traffic_by_size.items():
             size_only = traffic['size']
 
-            # Check if we have this size (try exact key first, then just size)
-            # IMPORTANT: If impressions > 0, we're serving this size (HTML5/video are flexible)
-            has_creative = key in creative_sizes or size_only in creative_size_only or traffic['impressions'] > 0
+            # Flexible creatives can serve without an exact size match. Require
+            # at least 1% observed delivery before inferring coverage from traffic.
+            has_creative = (
+                key in creative_sizes or size_only in creative_size_only
+                or (traffic["reached_queries"] > 0 and traffic["impressions"] * 100 >= traffic["reached_queries"])
+            )
 
             if has_creative:
                 # We have creatives for this size
@@ -327,7 +338,7 @@ class SizeCoverageAnalyzer:
                         if k.startswith(f"{size_only}|")
                     )
                 if creative_count == 0:
-                    creative_count = creative_counts_from_traffic.get(key, 0)
+                    creative_count = creative_counts_from_traffic.get(size_only, 0)
 
                 covered_sizes.append({
                     'size': traffic['size'],
@@ -336,7 +347,7 @@ class SizeCoverageAnalyzer:
                     'impressions': traffic['impressions'],
                     'spend_usd': traffic['spend_usd'],
                     'creative_count': creative_count,
-                    'ctr': (traffic['clicks'] / traffic['impressions'] * 100) if traffic['impressions'] > 0 else 0,
+                    'ctr': (traffic['clicks'] / traffic['impressions'] * 100) if traffic['impressions'] > 0 and traffic['clicks'] is not None else None,
                 })
             else:
                 # This is a gap - traffic but no creatives

@@ -17,8 +17,7 @@ import json
 import os
 from pathlib import Path
 from typing import Optional, Any
-from dataclasses import dataclass, field, asdict
-from datetime import datetime
+from dataclasses import dataclass, asdict
 
 import psycopg
 from psycopg.rows import dict_row
@@ -84,7 +83,7 @@ class CreativeHealthService:
     ZERO_ENGAGEMENT_MIN_DAYS = 5
     LOW_CTR_PERCENTILE = 10  # Bottom 10%
     HIGH_SPEND_MIN_USD = 10
-    HIGH_SPEND_MAX_CTR = 0.01  # 0.01%
+    HIGH_SPEND_MAX_CTR = 0.0001  # 0.01%
     LOW_VCR_THRESHOLD = 0.10  # 10%
     FRAUD_CTR_THRESHOLD = 0.50  # 50% CTR is suspicious
 
@@ -111,52 +110,36 @@ class CreativeHealthService:
         Returns:
             List of WasteSignal objects
         """
-        conn = self._get_connection()
-        cursor = conn.cursor()
+        return self._analyze(days, creative_id)
+
+    def _analyze(self, days: int, creative_id: str | None = None) -> list[WasteSignal]:
+        with self._get_connection() as conn:
+            rows = conn.execute("""
+                WITH perf AS (
+                    SELECT creative_id, buyer_account_id, SUM(impressions) AS impressions,
+                           SUM(clicks) AS clicks, SUM(spend_micros)::bigint AS spend,
+                           SUM(reached_queries) AS reached, SUM(video_starts) AS video_starts,
+                           SUM(video_completions) AS video_completions, COUNT(DISTINCT metric_date) AS days_observed
+                    FROM rtb_daily
+                    WHERE metric_date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE
+                      AND (%s::text IS NULL OR creative_id = %s)
+                      AND COALESCE(source_report, 'performance_detail') = 'performance_detail'
+                    GROUP BY creative_id, buyer_account_id
+                )
+                SELECT c.id, c.format, c.approval_status, p.*, t.status, t.error_reason
+                FROM creatives c LEFT JOIN perf p ON p.creative_id = c.id AND p.buyer_account_id = c.buyer_id
+                LEFT JOIN thumbnail_status t ON t.creative_id = c.id
+                WHERE (c.id = %s OR (%s::text IS NULL AND p.creative_id IS NOT NULL))
+            """, (days, creative_id, creative_id, creative_id, creative_id))
+            return [signal for row in rows for signal in self._signals(row)]
+
+    def _signals(self, creative: dict) -> list[WasteSignal]:
         signals = []
-
-        # Get creative metadata
-        cursor.execute("""
-            SELECT id, format, approval_status, advertiser_name
-            FROM creatives WHERE id = %s
-        """, (creative_id,))
-        creative = cursor.fetchone()
-
-        if not creative:
-            conn.close()
-            return []
-
-        # Get performance data
-        cursor.execute(f"""
-            SELECT
-                COALESCE(SUM(impressions), 0) as impressions,
-                COALESCE(SUM(clicks), 0) as clicks,
-                COALESCE(SUM(spend_micros), 0) as spend,
-                COALESCE(SUM(reached_queries), 0) as reached,
-                COALESCE(SUM(video_starts), 0) as video_starts,
-                COALESCE(SUM(video_completions), 0) as video_completions,
-                COUNT(DISTINCT metric_date) as days_observed
-            FROM rtb_daily
-            WHERE creative_id = %s
-              AND metric_date >= CURRENT_DATE - %s::interval
-        """, (creative_id, f"{int(days)} days"))
-        perf = cursor.fetchone()
-
-        # Get thumbnail status for video creatives
-        thumbnail_status = None
-        error_type = None
-        if creative["format"] == "VIDEO":
-            cursor.execute("""
-                SELECT status, error_reason
-                FROM thumbnail_status
-                WHERE creative_id = %s
-            """, (creative_id,))
-            thumb = cursor.fetchone()
-            if thumb:
-                thumbnail_status = thumb["status"]
-                error_type = thumb["error_reason"]
-
-        conn.close()
+        creative_id = creative["id"]
+        thumbnail_status, error_type = creative["status"], creative["error_reason"]
+        perf = {key: creative.get(key) or 0 for key in (
+            "impressions", "clicks", "spend", "reached", "video_starts", "video_completions", "days_observed"
+        )}
 
         # Check for broken video
         if creative["format"] == "VIDEO" and thumbnail_status == "failed":
@@ -212,22 +195,7 @@ class CreativeHealthService:
         Returns:
             List of all detected WasteSignal objects
         """
-        conn = self._get_connection()
-        cursor = conn.cursor()
-
-        # Get all creative IDs with activity in timeframe
-        cursor.execute("""
-            SELECT DISTINCT creative_id
-            FROM rtb_daily
-            WHERE metric_date >= CURRENT_DATE - %s::interval
-        """, (f"{int(days)} days",))
-        creative_ids = [row["creative_id"] for row in cursor.fetchall()]
-        conn.close()
-
-        all_signals = []
-        for creative_id in creative_ids:
-            signals = self.analyze_creative(creative_id, days)
-            all_signals.extend(signals)
+        all_signals = self._analyze(days)
 
         if save_to_db and all_signals:
             self._save_signals(all_signals)

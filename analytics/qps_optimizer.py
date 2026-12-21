@@ -17,9 +17,10 @@ Usage:
 
 import logging
 from typing import Optional, List, Dict, Any
-from datetime import datetime, timedelta
+from datetime import datetime
 
-from storage.serving_database import db_query, db_query_one
+from storage.serving_database import db_query
+from services.qps_rates import qps_rates, _safe_rate
 
 logger = logging.getLogger(__name__)
 
@@ -30,142 +31,66 @@ class QPSOptimizer:
     to generate actionable QPS recommendations.
     """
 
-    async def get_publisher_waste_ranking(
-        self,
-        days: int = 7,
-        limit: int = 50,
-        bidder_id: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
-        """
-        JOIN funnel + daily on date/country/publisher to rank publishers by waste.
-
-        Returns publishers ranked by QPS waste (bid_requests - auctions_won).
-        AI uses this to recommend pretargeting blocks.
-
-        Args:
-            days: Number of days to analyze
-            limit: Max results to return
-            bidder_id: Optional filter by bidder account
-
-        Returns:
-            List of publisher waste data with:
-            - publisher_id, publisher_name
-            - bid_requests, auctions_won, impressions, spend
-            - waste_pct (% of bid requests that didn't convert)
-        """
-        bidder_filter = "AND f.bidder_id = ?" if bidder_id else ""
-        params = [f'-{days} days']
-        if bidder_id:
-            params.append(bidder_id)
-
+    @staticmethod
+    async def _delivery_by(dimension: str, days: int, bidder_id: Optional[str]) -> list[dict]:
+        if dimension not in {"publisher_id", "platform"}:
+            raise ValueError("Unsupported breakdown")
+        scope = "AND bidder_id = %s" if bidder_id else ""
+        params = (days, bidder_id) if bidder_id else (days,)
+        report = "buyer_spend" if dimension == "platform" else "performance_detail"
+        # Bidstream owns reach and impressions. Missing spend rows must never imply zero wins.
         rows = await db_query(f"""
-            SELECT
-                f.publisher_id,
-                f.publisher_name,
-                SUM(f.bid_requests) as bid_requests,
-                SUM(f.bids) as bids,
-                SUM(f.auctions_won) as auctions_won,
-                COALESCE(SUM(d.impressions), 0) as impressions,
-                COALESCE(SUM(d.spend_micros), 0) as spend_micros,
-                CASE
-                    WHEN SUM(f.bid_requests) > 0
-                    THEN 100.0 * (SUM(f.bid_requests) - SUM(f.auctions_won)) / SUM(f.bid_requests)
-                    ELSE 0
-                END as waste_pct,
-                CASE
-                    WHEN SUM(f.bids) > 0
-                    THEN 100.0 * SUM(f.auctions_won) / SUM(f.bids)
-                    ELSE 0
-                END as win_rate_pct
-            FROM rtb_bidstream f
-            LEFT JOIN rtb_daily d ON f.metric_date = d.metric_date
-                AND f.country = d.country
-                AND f.publisher_id = d.publisher_id
-            WHERE f.metric_date >= date('now', ?)
-              AND f.publisher_id IS NOT NULL
-              {bidder_filter}
-            GROUP BY f.publisher_id, f.publisher_name
-            ORDER BY waste_pct DESC, bid_requests DESC
-            LIMIT ?
-        """, (*params, limit))
+            WITH funnel AS (
+                SELECT {dimension}, MAX(publisher_name) AS publisher_name,
+                       SUM(bid_requests) AS bid_requests, SUM(bids) AS bids,
+                       SUM(auctions_won) AS auctions_won, SUM(bids_in_auction) AS bids_in_auction,
+                       SUM(reached_queries) AS reached_queries, SUM(impressions) AS impressions
+                FROM rtb_bidstream
+                WHERE metric_date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE
+                  AND source_report = 'rtb_bidstream_publisher' AND {dimension} <> '' {scope}
+                GROUP BY {dimension}
+            ), costs AS (
+                SELECT {dimension}, SUM(spend_micros) AS spend_micros
+                FROM rtb_daily
+                WHERE metric_date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE
+                  AND source_report = %s {scope}
+                GROUP BY {dimension}
+            )
+            SELECT f.*, c.spend_micros FROM funnel f LEFT JOIN costs c USING ({dimension})
+            ORDER BY bid_requests DESC, {dimension}
+        """, (*params, days, report, *params[1:]))
+        result = []
+        for row in rows:
+            metrics = qps_rates(row["impressions"], row["reached_queries"], row["auctions_won"], row["bids_in_auction"])
+            item = {key: int(row[key] or 0) for key in (
+                "bid_requests", "bids", "auctions_won", "bids_in_auction", "impressions", "reached_queries"
+            )}
+            item.update(metrics)
+            item[dimension] = row[dimension]
+            if dimension == "publisher_id":
+                item["publisher_name"] = row["publisher_name"] or row[dimension]
+            item["spend_usd"] = float(row["spend_micros"] or 0) / 1_000_000
+            item["win_rate_pct"] = round(_safe_rate(row["auctions_won"], row["bids"]), 1)
+            item["waste_pct"] = metrics["qps_waste_pct"]
+            result.append(item)
+        return result
 
-        return [
-            {
-                "publisher_id": row["publisher_id"],
-                "publisher_name": row["publisher_name"] or row["publisher_id"],
-                "bid_requests": row["bid_requests"] or 0,
-                "bids": row["bids"] or 0,
-                "auctions_won": row["auctions_won"] or 0,
-                "impressions": row["impressions"] or 0,
-                "spend_usd": (row["spend_micros"] or 0) / 1_000_000,
-                "waste_pct": round(row["waste_pct"] or 0, 1),
-                "win_rate_pct": round(row["win_rate_pct"] or 0, 1),
-            }
-            for row in rows
-        ]
+    async def get_publisher_waste_ranking(
+        self, days: int = 7, limit: int = 50, bidder_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        rows = await self._delivery_by("publisher_id", days, bidder_id)
+        return sorted((r for r in rows if r["reached_queries"] > 0),
+                      key=lambda r: r["reached_queries"] * r["qps_waste_pct"], reverse=True)[:limit]
 
     async def get_platform_efficiency(
-        self,
-        days: int = 7,
-        bidder_id: Optional[str] = None,
+        self, days: int = 7, bidder_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """
-        Analyze efficiency by device platform (Desktop/Mobile/Tablet).
-
-        Returns:
-            Dict with platform breakdown:
-            - platforms: list of platform stats
-            - best_platform: highest win rate platform
-            - worst_platform: lowest win rate platform
-        """
-        bidder_filter = "AND f.bidder_id = ?" if bidder_id else ""
-        params = [f'-{days} days']
-        if bidder_id:
-            params.append(bidder_id)
-
-        rows = await db_query(f"""
-            SELECT
-                COALESCE(f.platform, 'Unknown') as platform,
-                SUM(f.bid_requests) as bid_requests,
-                SUM(f.bids) as bids,
-                SUM(f.auctions_won) as auctions_won,
-                COALESCE(SUM(d.impressions), 0) as impressions,
-                COALESCE(SUM(d.spend_micros), 0) as spend_micros,
-                CASE
-                    WHEN SUM(f.bids) > 0
-                    THEN 100.0 * SUM(f.auctions_won) / SUM(f.bids)
-                    ELSE 0
-                END as win_rate_pct
-            FROM rtb_bidstream f
-            LEFT JOIN rtb_daily d ON f.metric_date = d.metric_date
-                AND f.country = d.country
-                AND f.platform = d.platform
-            WHERE f.metric_date >= date('now', ?)
-              {bidder_filter}
-            GROUP BY COALESCE(f.platform, 'Unknown')
-            ORDER BY bid_requests DESC
-        """, params)
-
-        platforms = [
-            {
-                "platform": row["platform"],
-                "bid_requests": row["bid_requests"] or 0,
-                "bids": row["bids"] or 0,
-                "auctions_won": row["auctions_won"] or 0,
-                "impressions": row["impressions"] or 0,
-                "spend_usd": (row["spend_micros"] or 0) / 1_000_000,
-                "win_rate_pct": round(row["win_rate_pct"] or 0, 1),
-            }
-            for row in rows
-        ]
-
-        best = max(platforms, key=lambda x: x["win_rate_pct"]) if platforms else None
-        worst = min(platforms, key=lambda x: x["win_rate_pct"]) if platforms else None
-
+        platforms = await self._delivery_by("platform", days, bidder_id)
+        ranked = sorted((p for p in platforms if p["reached_queries"]), key=lambda p: p["delivery_win_rate_pct"])
         return {
             "platforms": platforms,
-            "best_platform": best["platform"] if best else None,
-            "worst_platform": worst["platform"] if worst else None,
+            "best_platform": ranked[-1]["platform"] if ranked else None,
+            "worst_platform": ranked[0]["platform"] if ranked else None,
         }
 
     async def get_hourly_patterns(
@@ -183,7 +108,7 @@ class QPSOptimizer:
             - bid_rate_pct, win_rate_pct
         """
         bidder_filter = "AND bidder_id = ?" if bidder_id else ""
-        params = [f'-{days} days']
+        params = [f'-{days - 1} days']
         if bidder_id:
             params.append(bidder_id)
 
@@ -205,8 +130,8 @@ class QPSOptimizer:
                     ELSE 0
                 END as win_rate_pct
             FROM rtb_bidstream
-            WHERE metric_date >= date('now', ?)
-              AND hour IS NOT NULL
+            WHERE metric_date BETWEEN date('now', ?) AND CURRENT_DATE
+              AND source_report = 'rtb_bidstream_publisher' AND hour IS NOT NULL
               {bidder_filter}
             GROUP BY hour
             ORDER BY hour
@@ -238,7 +163,7 @@ class QPSOptimizer:
             AI uses this to recommend new creative sizes.
         """
         bidder_filter = "AND bidder_id = ?" if bidder_id else ""
-        params = [f'-{days} days']
+        params = [f'-{days - 1} days']
         if bidder_id:
             params.append(bidder_id)
 
@@ -255,7 +180,7 @@ class QPSOptimizer:
                     ELSE 0
                 END as win_rate_pct
             FROM rtb_daily
-            WHERE metric_date >= date('now', ?)
+            WHERE metric_date BETWEEN date('now', ?) AND CURRENT_DATE
               AND creative_size IS NOT NULL
               {bidder_filter}
             GROUP BY creative_size, creative_format
@@ -290,7 +215,7 @@ class QPSOptimizer:
             AI uses this to tune pretargeting configs.
         """
         bidder_filter = "AND bidder_id = ?" if bidder_id else ""
-        params = [f'-{days} days']
+        params = [f'-{days - 1} days']
         if bidder_id:
             params.append(bidder_id)
 
@@ -313,12 +238,11 @@ class QPSOptimizer:
                     ELSE 0
                 END as reach_rate_pct
             FROM rtb_bidstream
-            WHERE metric_date >= date('now', ?)
-              AND country IS NOT NULL
+            WHERE metric_date BETWEEN date('now', ?) AND CURRENT_DATE
+              AND source_report = 'rtb_bidstream_publisher' AND country IS NOT NULL
               {bidder_filter}
             GROUP BY country
             ORDER BY bid_requests DESC
-            LIMIT 30
         """, params)
 
         return [
@@ -348,7 +272,7 @@ class QPSOptimizer:
             AI uses this to fix creative policies or publisher issues.
         """
         bidder_filter = "AND bidder_id = ?" if bidder_id else ""
-        params = [f'-{days} days']
+        params = [f'-{days - 1} days']
         if bidder_id:
             params.append(bidder_id)
 
@@ -360,7 +284,7 @@ class QPSOptimizer:
                 SUM(bids_in_auction) as bids_in_auction,
                 SUM(opportunity_cost_micros) as opportunity_cost_micros
             FROM rtb_bid_filtering
-            WHERE metric_date >= date('now', ?)
+            WHERE metric_date BETWEEN date('now', ?) AND CURRENT_DATE
               {bidder_filter}
             GROUP BY filtering_reason
             ORDER BY total_bids_filtered DESC
@@ -397,10 +321,11 @@ class QPSOptimizer:
             bidder_id: Optional filter
         """
         bidder_filter = "AND bidder_id = ?" if bidder_id else ""
-        params = [f'-{days} days', threshold_pct]
+        params = [f'-{days - 1} days']
         if bidder_id:
             params.append(bidder_id)
 
+        params.append(threshold_pct)
         rows = await db_query(f"""
             SELECT
                 publisher_id,
@@ -414,10 +339,10 @@ class QPSOptimizer:
                     ELSE 0
                 END as ivt_rate_pct
             FROM rtb_quality
-            WHERE metric_date >= date('now', ?)
+            WHERE metric_date BETWEEN date('now', ?) AND CURRENT_DATE
               {bidder_filter}
             GROUP BY publisher_id, publisher_name
-            HAVING ivt_rate_pct > ?
+            HAVING 100.0 * SUM(ivt_credited_impressions) / NULLIF(SUM(impressions), 0) > ?
             ORDER BY ivt_rate_pct DESC
             LIMIT 30
         """, params)
@@ -453,33 +378,27 @@ class QPSOptimizer:
             threshold_pct: Viewability threshold (default 50%)
             bidder_id: Optional filter
         """
-        bidder_filter = "AND q.bidder_id = ?" if bidder_id else ""
-        params = [f'-{days} days', threshold_pct]
-        if bidder_id:
-            params.append(bidder_id)
-
+        scope = "AND bidder_id = %s" if bidder_id else ""
+        params = (days, bidder_id) if bidder_id else (days,)
         rows = await db_query(f"""
-            SELECT
-                q.publisher_id,
-                q.publisher_name,
-                SUM(q.measurable_impressions) as measurable,
-                SUM(q.viewable_impressions) as viewable,
-                COALESCE(SUM(d.spend_micros), 0) as spend_micros,
-                CASE
-                    WHEN SUM(q.measurable_impressions) > 0
-                    THEN 100.0 * SUM(q.viewable_impressions) / SUM(q.measurable_impressions)
-                    ELSE 0
-                END as viewability_pct
-            FROM rtb_quality q
-            LEFT JOIN rtb_daily d ON q.metric_date = d.metric_date
-                AND q.publisher_id = d.publisher_id
-            WHERE q.metric_date >= date('now', ?)
-              {bidder_filter}
-            GROUP BY q.publisher_id, q.publisher_name
-            HAVING viewability_pct < ? AND viewability_pct > 0
-            ORDER BY spend_micros DESC
-            LIMIT 30
-        """, params)
+            WITH quality AS (
+                SELECT publisher_id, MAX(publisher_name) AS publisher_name,
+                       SUM(measurable_impressions) AS measurable, SUM(viewable_impressions) AS viewable,
+                       100.0 * SUM(viewable_impressions) / NULLIF(SUM(measurable_impressions), 0) AS viewability_pct
+                FROM rtb_quality
+                WHERE metric_date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE {scope}
+                GROUP BY publisher_id
+            ), costs AS (
+                SELECT publisher_id, SUM(spend_micros) AS spend_micros
+                FROM rtb_daily
+                WHERE metric_date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE {scope}
+                  AND source_report = 'performance_detail'
+                GROUP BY publisher_id
+            )
+            SELECT q.*, c.spend_micros FROM quality q LEFT JOIN costs c USING (publisher_id)
+            WHERE viewability_pct > 0 AND viewability_pct < %s
+            ORDER BY spend_micros DESC NULLS LAST LIMIT 30
+        """, (*params, *params, threshold_pct))
 
         return [
             {
@@ -529,10 +448,10 @@ class QPSOptimizer:
         # Calculate summary stats
         total_bid_requests = sum(p.get("bid_requests", 0) for p in pretargeting)
         total_auctions_won = sum(p.get("auctions_won", 0) for p in pretargeting)
-        overall_efficiency = (total_auctions_won / total_bid_requests * 100) if total_bid_requests > 0 else 0
+        overall_efficiency = _safe_rate(total_auctions_won, total_bid_requests)
 
         # Estimate waste
-        wasted_bid_requests = total_bid_requests - total_auctions_won
+        wasted_bid_requests = max(0, total_bid_requests - total_auctions_won)
         estimated_waste_usd = sum(p.get("spend_usd", 0) * (p.get("waste_pct", 0) / 100) for p in publisher_waste[:10])
 
         # Generate recommendations
