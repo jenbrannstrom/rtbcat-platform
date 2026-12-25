@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import http.client
+import io
 import socket
+from unittest.mock import Mock
 
 import pytest
 
@@ -164,3 +167,128 @@ def test_cross_origin_redirect_drops_authorization_and_re_resolves(
     assert requests[1][1:3] == ("POST", b"payload")
     assert "Authorization" not in requests[1][3]
     assert requests[1][3]["Content-Type"] == "application/json"
+
+
+def _serve_responses(monkeypatch: pytest.MonkeyPatch, *messages: bytes):
+    """Use real HTTP response parsing with one in-memory connection per hop."""
+    monkeypatch.setattr(
+        url_safety.socket,
+        "getaddrinfo",
+        lambda host, port, **kwargs: _dns_result("93.184.216.34", port),
+    )
+    connections = []
+    for message in messages:
+        sock = Mock()
+        sock.makefile.return_value = io.BytesIO(message)
+        response = http.client.HTTPResponse(sock)
+        response.begin()
+        connection = Mock(spec=http.client.HTTPConnection)
+        connection.getresponse.return_value = response
+        connections.append(connection)
+    monkeypatch.setattr(
+        url_safety, "_PinnedHTTPConnection", Mock(side_effect=connections)
+    )
+    return connections
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_redirect_closes_unread_body_before_following(monkeypatch, status):
+    redirect, final = _serve_responses(
+        monkeypatch,
+        f"HTTP/1.1 {status} Redirect\r\n".encode()
+        + b"Location: /old\r\nlOcAtIoN: /final\r\nConnection: close\r\n"
+        + b"Content-Length: 100\r\n\r\nabandoned redirect body",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK",
+    )
+    intermediate = redirect.getresponse.return_value
+    intermediate.read = Mock(side_effect=AssertionError("read discarded redirect body"))
+
+    def check_closed(*args, **kwargs):
+        assert intermediate.closed
+        redirect.close.assert_called_once_with()
+
+    final.request.side_effect = check_closed
+    result = url_safety.request_public_http_url(
+        "http://public.example/start",
+        method="POST",
+        data=b"payload",
+        max_response_bytes=2,
+    )
+    assert result.status == 200
+    assert result.body == b"OK"
+    assert result.url == "http://public.example/final"
+    expected_method, expected_data = (
+        ("POST", b"payload") if status in {307, 308} else ("GET", None)
+    )
+    final.request.assert_called_once_with(
+        expected_method, "/final", body=expected_data, headers={}
+    )
+    intermediate.read.assert_not_called()
+    final.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("limit", [0, 2])
+def test_redirect_loop_obeys_hop_limit_with_large_bodies(monkeypatch, limit):
+    message = (
+        b"HTTP/1.1 302 Found\r\nLocation: /loop\r\nContent-Length: 4\r\n\r\nbody"
+    )
+    connections = _serve_responses(monkeypatch, *([message] * (limit + 1)))
+    with pytest.raises(ValueError, match="exceeded the redirect limit"):
+        url_safety.request_public_http_url(
+            "http://public.example/loop", max_redirects=limit, max_response_bytes=2
+        )
+    for connection in connections:
+        connection.close.assert_called_once_with()
+        assert connection.getresponse.return_value.closed
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        b"200 OK\r\nLocation: /unused",
+        b"404 Missing",
+        b"300 Multiple Choices\r\nLocation: /unused",
+        b"302 Found",
+        b"302 Found\r\nLocation: /unused\r\nLocation: ",
+    ],
+)
+@pytest.mark.parametrize("limit", [3, 4])
+def test_terminal_responses_keep_bounded_bodies(monkeypatch, headers, limit):
+    (connection,) = _serve_responses(
+        monkeypatch, b"HTTP/1.1 " + headers + b"\r\nContent-Length: 4\r\n\r\nbody"
+    )
+    url = "http://public.example/terminal"
+    if limit == 4:
+        response = url_safety.request_public_http_url(url, max_response_bytes=limit)
+        assert response.body == b"body"
+        assert response.status == int(headers[:3])
+        assert response.url == url
+    else:
+        with pytest.raises(ValueError, match="exceeded the size limit"):
+            url_safety.request_public_http_url(url, max_response_bytes=limit)
+    assert connection.getresponse.return_value.closed
+    connection.close.assert_called_once_with()
+
+
+def test_truncated_chunked_body_is_ignored_only_on_intermediate_hop(monkeypatch):
+    truncated = b"Transfer-Encoding: chunked\r\n\r\n5\r\nab"
+    redirect, final = _serve_responses(
+        monkeypatch,
+        b"HTTP/1.1 302 Found\r\nLocation: /final\r\n" + truncated,
+        b"HTTP/1.1 200 OK\r\n" + truncated,
+    )
+    with pytest.raises(http.client.IncompleteRead):
+        url_safety.request_public_http_url("http://public.example/start")
+    final.request.assert_called_once_with("GET", "/final", body=None, headers={})
+    for connection in (redirect, final):
+        assert connection.getresponse.return_value.closed
+        connection.close.assert_called_once_with()
+
+
+def test_short_content_length_final_body_keeps_http_client_bounded_read(monkeypatch):
+    _serve_responses(
+        monkeypatch, b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nab"
+    )
+    # HTTPResponse.read(amount) returns the available bytes on premature EOF.
+    response = url_safety.request_public_http_url("http://public.example/final")
+    assert response.body == b"ab"
