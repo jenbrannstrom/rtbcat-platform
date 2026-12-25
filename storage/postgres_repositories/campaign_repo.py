@@ -11,6 +11,9 @@ from storage.postgres_database import pg_query, pg_query_one, pg_execute
 class CampaignRepository:
     """SQL-only repository for campaign data access."""
 
+    # Bound each membership query even when callers request more than one page.
+    CREATIVE_SUMMARY_BATCH_SIZE = 100
+
     async def get_all_campaigns(self) -> list[dict[str, Any]]:
         """Get all campaigns ordered by updated_at."""
         return await pg_query(
@@ -485,6 +488,44 @@ class CampaignRepository:
             (campaign_id,),
         )
         return [row["buyer_id"] for row in rows]
+
+    async def get_campaign_creative_summaries(
+        self, campaign_ids: list[str], buyer_id: Optional[str] = None
+    ) -> dict[str, dict[str, Any]]:
+        """Read membership and disapproval flags for only the requested campaigns.
+
+        A left join retains orphan assignments for unscoped callers, matching
+        get_campaign_creatives. Buyer-scoped callers still require an owned
+        creative. Empty/missing campaigns keep an empty summary. Creative ID
+        order, as in the single-campaign query, is unspecified.
+        """
+        unique_ids = list(dict.fromkeys(campaign_ids))
+        summaries: dict[str, dict[str, Any]] = {
+            campaign_id: {"creative_ids": [], "disapproved_count": 0}
+            for campaign_id in unique_ids
+        }
+        for start in range(0, len(unique_ids), self.CREATIVE_SUMMARY_BATCH_SIZE):
+            batch = unique_ids[start : start + self.CREATIVE_SUMMARY_BATCH_SIZE]
+            buyer_clause = "AND c.buyer_id = %s" if buyer_id else ""
+            params: tuple = (batch, buyer_id) if buyer_id else (batch,)
+            rows = await pg_query(
+                f"""
+                SELECT cc.campaign_id, cc.creative_id,
+                       (c.approval_status = 'DISAPPROVED'
+                        OR c.disapproval_reasons IS NOT NULL
+                        OR c.serving_restrictions IS NOT NULL) AS is_disapproved
+                FROM creative_campaigns cc
+                LEFT JOIN creatives c ON c.id = cc.creative_id
+                WHERE cc.campaign_id = ANY(%s)
+                  {buyer_clause}
+                """,
+                params,
+            )
+            for row in rows:
+                summary = summaries[row["campaign_id"]]
+                summary["creative_ids"].append(row["creative_id"])
+                summary["disapproved_count"] += int(bool(row["is_disapproved"]))
+        return summaries
 
     # ==================== Performance ====================
 

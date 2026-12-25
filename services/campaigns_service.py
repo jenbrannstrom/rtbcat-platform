@@ -148,6 +148,12 @@ class CampaignsService:
         """Get the distinct buyer IDs owning creatives in a campaign."""
         return await self._repo.get_campaign_buyer_ids(campaign_id)
 
+    async def get_campaign_creative_summaries(
+        self, campaign_ids: list[str], buyer_id: Optional[str] = None
+    ) -> dict[str, dict[str, Any]]:
+        """Get membership and disapproval counts in bounded batches."""
+        return await self._repo.get_campaign_creative_summaries(campaign_ids, buyer_id=buyer_id)
+
     # ==================== Performance ====================
 
     async def get_campaign_performance(

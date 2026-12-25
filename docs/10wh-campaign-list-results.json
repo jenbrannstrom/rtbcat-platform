@@ -1,0 +1,333 @@
+{
+  "baseline": "b925eea359fc44976354c99bd1ab0b08b3748e51",
+  "fixed": "working tree",
+  "repeats": 3,
+  "python": "3.14.4 (main, Aug 20 2026, 10:41:58) [GCC 15.2.0]",
+  "postgres_server_version": 180007,
+  "psycopg_version": "3.3.3",
+  "source_sha256": {
+    "before": {
+      "storage/postgres_repositories/campaign_repo.py": "4badf4b0f5f0d33f30152ccd67fa6963162a3c640da9f675d7955d3dffb3fdb9",
+      "services/campaigns_service.py": "5f48d65e578360d0f38c9847a05f4f7a26b63c4140a07b952a7190aee498a3b0",
+      "api/campaigns_router.py": "0addb115bb8012fc02689d9470332f1790b53b716a1c4fbaf1c3fcaa1d1b41b3"
+    },
+    "after": {
+      "storage/postgres_repositories/campaign_repo.py": "81742c36aae7b46e8d7100cd14942351bf077007b6a5f803e602766676315c5f",
+      "services/campaigns_service.py": "dbdd9f2a92c17738812b8cf5a46e02898f5c2f43fa804ea7f06682db8e1a21dc",
+      "api/campaigns_router.py": "3d54c54baa5870c26eca79ac3fe1d9831ff95ac4c2d68afff8e265c9f597ed32"
+    }
+  },
+  "scope": "Local disposable Postgres, warm persistent connection, real SQL; fixed query delay; no HTTP/auth/startup/device emulation",
+  "results": [
+    {
+      "case": "empty",
+      "account_campaigns": 0,
+      "returned_campaigns": 0,
+      "creatives_per_campaign": 1,
+      "injected_query_delay_ms": 0,
+      "include_performance": false,
+      "include_country_breakdown": false,
+      "query_calls": {
+        "before": 1,
+        "after": 1
+      },
+      "elapsed_ms": {
+        "before": 0.285,
+        "after": 0.337
+      },
+      "cpu_ms": {
+        "before": 0.084,
+        "after": 0.101
+      },
+      "samples_ms": {
+        "before": [
+          1.239,
+          0.285,
+          0.253
+        ],
+        "after": [
+          0.347,
+          0.319,
+          0.337
+        ]
+      },
+      "speedup": 0.85
+    },
+    {
+      "case": "single",
+      "account_campaigns": 1,
+      "returned_campaigns": 1,
+      "creatives_per_campaign": 1,
+      "injected_query_delay_ms": 0,
+      "include_performance": false,
+      "include_country_breakdown": false,
+      "query_calls": {
+        "before": 3,
+        "after": 2
+      },
+      "elapsed_ms": {
+        "before": 0.795,
+        "after": 0.787
+      },
+      "cpu_ms": {
+        "before": 0.316,
+        "after": 0.308
+      },
+      "samples_ms": {
+        "before": [
+          2.31,
+          0.79,
+          0.795
+        ],
+        "after": [
+          0.787,
+          0.674,
+          0.808
+        ]
+      },
+      "speedup": 1.01
+    },
+    {
+      "case": "dashboard_100",
+      "account_campaigns": 100,
+      "returned_campaigns": 100,
+      "creatives_per_campaign": 1,
+      "injected_query_delay_ms": 0,
+      "include_performance": false,
+      "include_country_breakdown": false,
+      "query_calls": {
+        "before": 201,
+        "after": 2
+      },
+      "elapsed_ms": {
+        "before": 312.761,
+        "after": 11.244
+      },
+      "cpu_ms": {
+        "before": 27.616,
+        "after": 1.725
+      },
+      "samples_ms": {
+        "before": [
+          120.45,
+          489.126,
+          312.761
+        ],
+        "after": [
+          71.263,
+          8.004,
+          11.244
+        ]
+      },
+      "speedup": 27.82
+    },
+    {
+      "case": "dashboard_100_1ms",
+      "account_campaigns": 100,
+      "returned_campaigns": 100,
+      "creatives_per_campaign": 1,
+      "injected_query_delay_ms": 1,
+      "include_performance": false,
+      "include_country_breakdown": false,
+      "query_calls": {
+        "before": 201,
+        "after": 2
+      },
+      "elapsed_ms": {
+        "before": 683.302,
+        "after": 9.854
+      },
+      "cpu_ms": {
+        "before": 57.26,
+        "after": 3.453
+      },
+      "samples_ms": {
+        "before": [
+          839.693,
+          683.302,
+          512.805
+        ],
+        "after": [
+          57.356,
+          8.035,
+          9.854
+        ]
+      },
+      "speedup": 69.34
+    },
+    {
+      "case": "dashboard_100_10ms",
+      "account_campaigns": 100,
+      "returned_campaigns": 100,
+      "creatives_per_campaign": 1,
+      "injected_query_delay_ms": 10,
+      "include_performance": false,
+      "include_country_breakdown": false,
+      "query_calls": {
+        "before": 201,
+        "after": 2
+      },
+      "elapsed_ms": {
+        "before": 3680.471,
+        "after": 57.365
+      },
+      "cpu_ms": {
+        "before": 79.764,
+        "after": 3.325
+      },
+      "samples_ms": {
+        "before": [
+          3304.511,
+          3680.471,
+          3729.401
+        ],
+        "after": [
+          68.149,
+          27.611,
+          57.365
+        ]
+      },
+      "speedup": 64.16
+    },
+    {
+      "case": "huge_account_10000",
+      "account_campaigns": 10000,
+      "returned_campaigns": 100,
+      "creatives_per_campaign": 1,
+      "injected_query_delay_ms": 1,
+      "include_performance": false,
+      "include_country_breakdown": false,
+      "query_calls": {
+        "before": 201,
+        "after": 2
+      },
+      "elapsed_ms": {
+        "before": 903.858,
+        "after": 114.847
+      },
+      "cpu_ms": {
+        "before": 53.21,
+        "after": 3.61
+      },
+      "samples_ms": {
+        "before": [
+          885.689,
+          1105.625,
+          903.858
+        ],
+        "after": [
+          188.604,
+          114.847,
+          76.069
+        ]
+      },
+      "speedup": 7.87
+    },
+    {
+      "case": "huge_membership_100000",
+      "account_campaigns": 100,
+      "returned_campaigns": 100,
+      "creatives_per_campaign": 1000,
+      "injected_query_delay_ms": 0,
+      "include_performance": false,
+      "include_country_breakdown": false,
+      "query_calls": {
+        "before": 201,
+        "after": 2
+      },
+      "elapsed_ms": {
+        "before": 8576.929,
+        "after": 1015.279
+      },
+      "cpu_ms": {
+        "before": 258.115,
+        "after": 200.944
+      },
+      "samples_ms": {
+        "before": [
+          8576.929,
+          8690.087,
+          6606.692
+        ],
+        "after": [
+          497.408,
+          1285.413,
+          1015.279
+        ]
+      },
+      "speedup": 8.45,
+      "peak_python_mib": {
+        "before": 16.66,
+        "after": 29.48
+      }
+    },
+    {
+      "case": "performance_100_1ms",
+      "account_campaigns": 100,
+      "returned_campaigns": 100,
+      "creatives_per_campaign": 1,
+      "injected_query_delay_ms": 1,
+      "include_performance": true,
+      "include_country_breakdown": false,
+      "query_calls": {
+        "before": 301,
+        "after": 102
+      },
+      "elapsed_ms": {
+        "before": 1003.656,
+        "after": 270.734
+      },
+      "cpu_ms": {
+        "before": 83.796,
+        "after": 23.311
+      },
+      "samples_ms": {
+        "before": [
+          1003.656,
+          974.501,
+          1418.732
+        ],
+        "after": [
+          270.734,
+          228.266,
+          309.288
+        ]
+      },
+      "speedup": 3.71
+    },
+    {
+      "case": "country_100_1ms",
+      "account_campaigns": 100,
+      "returned_campaigns": 100,
+      "creatives_per_campaign": 1,
+      "injected_query_delay_ms": 1,
+      "include_performance": true,
+      "include_country_breakdown": true,
+      "query_calls": {
+        "before": 401,
+        "after": 202
+      },
+      "elapsed_ms": {
+        "before": 1610.394,
+        "after": 520.533
+      },
+      "cpu_ms": {
+        "before": 84.108,
+        "after": 53.702
+      },
+      "samples_ms": {
+        "before": [
+          1075.35,
+          1610.394,
+          1913.867
+        ],
+        "after": [
+          520.339,
+          520.533,
+          981.92
+        ]
+      },
+      "speedup": 3.09
+    }
+  ]
+}
