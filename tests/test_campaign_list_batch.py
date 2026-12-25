@@ -32,8 +32,8 @@ async def test_summary_bounds_batches_deduplicates_ids_and_preserves_scope(monke
 
     async def query(sql, params):
         calls.append((sql, params))
-        return [{"campaign_id": cid, "creative_id": "creative-" + cid,
-                 "is_disapproved": None} for cid in params[0]]
+        return [{"campaign_id": cid, "creative_ids": ["creative-" + cid],
+                 "disapproved_count": 0} for cid in params[0]]
 
     monkeypatch.setattr(repo_module, "pg_query", query)
     ids = [f"campaign-{i}" for i in range(251)]

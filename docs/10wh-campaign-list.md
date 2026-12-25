@@ -10,7 +10,9 @@ unique campaign IDs, and an empty campaign list adds no query.
 The change retains the existing campaign selection SQL, updated-at ordering,
 100-campaign default page, seat/status/buyer filters, and authorization before
 service access. Empty/missing campaigns have empty creative lists and zero
-counts. A left join retains orphan assignments for unscoped callers; buyer scope
+counts. SQL groups creative IDs into arrays and counts matching disapproval flags,
+returning at most one row per requested campaign. A left join retains orphan
+assignments for unscoped callers; buyer scope
 still requires an exact matching creative owner. SQL `IS NOT NULL` semantics for
 disapproval/restriction JSON are retained, including empty arrays, empty objects,
 and JSON literal null. Creative ID ordering remains unspecified as in the old
@@ -48,19 +50,39 @@ check the existing metric precedence and null behavior.
 
 | Case | Serial SQL calls before → after | Median before (ms) | Median after (ms) | Speedup |
 | --- | ---: | ---: | ---: | ---: |
-| empty | 1 → 1 | 0.285 | 0.337 | 0.85× |
-| single | 3 → 2 | 0.795 | 0.787 | 1.01× |
-| dashboard_100 | 201 → 2 | 312.761 | 11.244 | 27.82× |
-| dashboard_100_1ms | 201 → 2 | 683.302 | 9.854 | 69.34× |
-| dashboard_100_10ms | 201 → 2 | 3680.471 | 57.365 | 64.16× |
-| huge_account_10000 | 201 → 2 | 903.858 | 114.847 | 7.87× |
-| huge_membership_100000 | 201 → 2 | 8576.929 | 1015.279 | 8.45× |
-| performance_100_1ms | 301 → 102 | 1003.656 | 270.734 | 3.71× |
-| country_100_1ms | 401 → 202 | 1610.394 | 520.533 | 3.09× |
+| empty | 1 → 1 | 0.273 | 0.320 | 0.85× |
+| single | 3 → 2 | 1.446 | 1.577 | 0.92× |
+| dashboard_100 | 201 → 2 | 188.175 | 11.909 | 15.80× |
+| dashboard_100_1ms | 201 → 2 | 581.026 | 8.291 | 70.08× |
+| dashboard_100_10ms | 201 → 2 | 3311.805 | 56.020 | 59.12× |
+| huge_account_10000 | 201 → 2 | 595.786 | 56.466 | 10.55× |
+| huge_membership_100000 | 201 → 2 | 7917.808 | 855.782 | 9.25× |
+| performance_100_1ms | 301 → 102 | 1595.504 | 513.948 | 3.10× |
+| country_100_1ms | 401 → 202 | 1217.653 | 481.180 | 2.53× |
 
-The 100,000-assignment case increased peak traced Python allocations from **16.66 MiB to 29.48 MiB** in a separate pass. This measures Python allocations, not total RSS or PostgreSQL memory. The batch reduces round trips while increasing temporary row materialization.
+The grouped SQL returns one membership array/count per campaign, avoiding a
+Python result dictionary per assignment. At 100,000 assignments, peak traced
+Python allocations fell from **16.67 MiB to 7.18 MiB** (57% lower). This is a
+separate pass excluded from timings, and measures Python allocations rather than
+total RSS or PostgreSQL memory.
 
-The dashboard 100-campaign cases meet the 10× threshold in these fixtures. Empty/single-campaign, 10,000-campaign account, 100,000-assignment, and performance/country-enabled cases do not all meet that threshold. Scheduling noise is visible in the raw samples; no confidence interval or production extrapolation is claimed.
+The separate real `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` for that fixture
+reports a whole-page hash aggregate producing 100 rows from a 100,000-row join.
+Its aggregate node reports **4,888 kB** peak memory; the join's hash-build node
+reports **6,858 kB**. Both used one batch, with zero reported disk usage/temp
+block spill. The legacy representative single-campaign membership statement
+returns 1,000 rows and reports a 56 kB hash build; the old endpoint repeats that
+query for each campaign and separately counts disapprovals. These are per-node
+figures from different statement scopes, not process RSS, a summed peak, or a
+production memory bound. Grouping reduces Python allocation while increasing
+per-statement PostgreSQL state. The full plans are committed in the results JSON.
+
+The dashboard 100-campaign cases meet the 10× threshold in these fixtures.
+Empty/single-campaign, assignment-heavy, and performance/country-enabled cases
+do not. The 10,000-campaign case measured 10.55× in this run, versus 7.87× in the
+prior run, so a repeatable 10× win for huge-account selection is not established.
+Scheduling noise is visible in the raw samples; no confidence interval or
+production extrapolation is claimed.
 
 ## Reproduce
 
@@ -101,10 +123,12 @@ of an await does not prove termination of an already running database query.
 
 Candidate priority is high for dashboard pages with many small campaigns.
 Functional risk is low: read-only, no schema migration, and unchanged selection,
-authorization and metric code. Operational risk needs attention for campaigns
+authorization and metric code. Operational risk remains medium for campaigns
 with very many creatives: the batch bounds campaign IDs, **not assignment
-count**. It materializes membership rows for a whole page rather than one
-campaign at a time, so response and temporary memory still scale with creative
-fanout. The response payload size is unchanged. The benchmark includes 100,000
-assignments and a separate tracemalloc pass, excluded from timing samples.
-This is not a 10× claim for every account size, membership size or metric flag.
+count**. Grouping reduces Python allocations but PostgreSQL builds a page-wide
+join/aggregate and membership arrays. Its memory requirements and plans depend
+on cardinality and statistics; the local plan is not a production bound. Response
+payload size and result memory still scale with creative fanout. The grouped
+version is retained because it improves runtime in the measured dashboard cases
+and removes the Python peak-memory regression. This is not a 10× claim for every
+account size, membership size or metric flag.

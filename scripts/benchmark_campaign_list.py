@@ -218,6 +218,7 @@ async def benchmark(args):
             times = {"before": [], "after": []}
             cpu = {"before": [], "after": []}
             calls = {}
+            query_samples = {}
             expected = None
             # Alternate order to reduce warm cache/order bias; exclude setup/imports.
             for repeat in range(args.repeats):
@@ -233,6 +234,7 @@ async def benchmark(args):
                         expected = actual
                     assert actual == expected, (name, version, "output mismatch")
                     calls[version] = len(boundary.calls)
+                    query_samples[version] = list(boundary.calls)
             medians = {key: round(statistics.median(values), 3) for key, values in times.items()}
             result = dict(case=name, account_campaigns=campaign_count, returned_campaigns=len(expected),
                           creatives_per_campaign=fanout, injected_query_delay_ms=delay_ms,
@@ -254,8 +256,21 @@ async def benchmark(args):
                     assert normalized(rows) == expected
                     del rows
                 result["peak_python_mib"] = peaks
+                # Inspect actual plans separately, outside both timing/memory passes.
+                # Before reads one campaign at a time; after groups the whole page.
+                plans = {}
+                for version in ("before", "after"):
+                    sql, params = next(
+                        (sql, params) for sql, params in query_samples[version]
+                        if "FROM creative_campaigns" in sql and "SELECT c.*" not in sql
+                    )
+                    plans[version] = boundary.conn.execute(
+                        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, params
+                    ).fetchone()["QUERY PLAN"][0]
+                result["membership_explain"] = plans
             results.append(result)
-            print(json.dumps(result), flush=True)
+            print(json.dumps({key: value for key, value in result.items()
+                              if key != "membership_explain"}), flush=True)
         finally:
             boundary.close()
     report = dict(baseline=args.baseline, fixed=args.fixed or "working tree", repeats=args.repeats,

@@ -510,21 +510,25 @@ class CampaignRepository:
             params: tuple = (batch, buyer_id) if buyer_id else (batch,)
             rows = await pg_query(
                 f"""
-                SELECT cc.campaign_id, cc.creative_id,
-                       (c.approval_status = 'DISAPPROVED'
-                        OR c.disapproval_reasons IS NOT NULL
-                        OR c.serving_restrictions IS NOT NULL) AS is_disapproved
+                SELECT cc.campaign_id, array_agg(cc.creative_id) AS creative_ids,
+                       COUNT(*) FILTER (
+                           WHERE c.approval_status = 'DISAPPROVED'
+                              OR c.disapproval_reasons IS NOT NULL
+                              OR c.serving_restrictions IS NOT NULL
+                       ) AS disapproved_count
                 FROM creative_campaigns cc
                 LEFT JOIN creatives c ON c.id = cc.creative_id
                 WHERE cc.campaign_id = ANY(%s)
                   {buyer_clause}
+                GROUP BY cc.campaign_id
                 """,
                 params,
             )
             for row in rows:
-                summary = summaries[row["campaign_id"]]
-                summary["creative_ids"].append(row["creative_id"])
-                summary["disapproved_count"] += int(bool(row["is_disapproved"]))
+                summaries[row["campaign_id"]] = {
+                    "creative_ids": row["creative_ids"],
+                    "disapproved_count": row["disapproved_count"],
+                }
         return summaries
 
     # ==================== Performance ====================

@@ -12,7 +12,7 @@
       "api/campaigns_router.py": "0addb115bb8012fc02689d9470332f1790b53b716a1c4fbaf1c3fcaa1d1b41b3"
     },
     "after": {
-      "storage/postgres_repositories/campaign_repo.py": "81742c36aae7b46e8d7100cd14942351bf077007b6a5f803e602766676315c5f",
+      "storage/postgres_repositories/campaign_repo.py": "b18ee0eaf810bb6c2445a3414dff0e3b9ffba236734674a6d662803030f3f7d8",
       "services/campaigns_service.py": "dbdd9f2a92c17738812b8cf5a46e02898f5c2f43fa804ea7f06682db8e1a21dc",
       "api/campaigns_router.py": "3d54c54baa5870c26eca79ac3fe1d9831ff95ac4c2d68afff8e265c9f597ed32"
     }
@@ -32,23 +32,23 @@
         "after": 1
       },
       "elapsed_ms": {
-        "before": 0.285,
-        "after": 0.337
+        "before": 0.273,
+        "after": 0.32
       },
       "cpu_ms": {
-        "before": 0.084,
-        "after": 0.101
+        "before": 0.08,
+        "after": 0.098
       },
       "samples_ms": {
         "before": [
-          1.239,
-          0.285,
-          0.253
+          1.242,
+          0.273,
+          0.248
         ],
         "after": [
           0.347,
-          0.319,
-          0.337
+          0.281,
+          0.32
         ]
       },
       "speedup": 0.85
@@ -66,26 +66,26 @@
         "after": 2
       },
       "elapsed_ms": {
-        "before": 0.795,
-        "after": 0.787
+        "before": 1.446,
+        "after": 1.577
       },
       "cpu_ms": {
-        "before": 0.316,
-        "after": 0.308
+        "before": 0.538,
+        "after": 0.603
       },
       "samples_ms": {
         "before": [
-          2.31,
-          0.79,
-          0.795
+          4.414,
+          1.446,
+          1.256
         ],
         "after": [
-          0.787,
-          0.674,
-          0.808
+          2.006,
+          1.577,
+          1.35
         ]
       },
-      "speedup": 1.01
+      "speedup": 0.92
     },
     {
       "case": "dashboard_100",
@@ -100,26 +100,26 @@
         "after": 2
       },
       "elapsed_ms": {
-        "before": 312.761,
-        "after": 11.244
+        "before": 188.175,
+        "after": 11.909
       },
       "cpu_ms": {
-        "before": 27.616,
-        "after": 1.725
+        "before": 28.45,
+        "after": 2.737
       },
       "samples_ms": {
         "before": [
-          120.45,
-          489.126,
-          312.761
+          188.175,
+          308.073,
+          117.59
         ],
         "after": [
-          71.263,
-          8.004,
-          11.244
+          11.909,
+          71.891,
+          6.334
         ]
       },
-      "speedup": 27.82
+      "speedup": 15.8
     },
     {
       "case": "dashboard_100_1ms",
@@ -134,26 +134,26 @@
         "after": 2
       },
       "elapsed_ms": {
-        "before": 683.302,
-        "after": 9.854
+        "before": 581.026,
+        "after": 8.291
       },
       "cpu_ms": {
-        "before": 57.26,
-        "after": 3.453
+        "before": 57.078,
+        "after": 3.014
       },
       "samples_ms": {
         "before": [
-          839.693,
-          683.302,
-          512.805
+          586.235,
+          581.026,
+          506.541
         ],
         "after": [
-          57.356,
-          8.035,
-          9.854
+          8.749,
+          8.291,
+          5.01
         ]
       },
-      "speedup": 69.34
+      "speedup": 70.08
     },
     {
       "case": "dashboard_100_10ms",
@@ -168,26 +168,26 @@
         "after": 2
       },
       "elapsed_ms": {
-        "before": 3680.471,
-        "after": 57.365
+        "before": 3311.805,
+        "after": 56.02
       },
       "cpu_ms": {
-        "before": 79.764,
-        "after": 3.325
+        "before": 74.71,
+        "after": 3.382
       },
       "samples_ms": {
         "before": [
-          3304.511,
-          3680.471,
-          3729.401
+          3311.805,
+          2911.356,
+          5594.023
         ],
         "after": [
-          68.149,
-          27.611,
-          57.365
+          56.02,
+          26.983,
+          80.441
         ]
       },
-      "speedup": 64.16
+      "speedup": 59.12
     },
     {
       "case": "huge_account_10000",
@@ -202,26 +202,26 @@
         "after": 2
       },
       "elapsed_ms": {
-        "before": 903.858,
-        "after": 114.847
+        "before": 595.786,
+        "after": 56.466
       },
       "cpu_ms": {
-        "before": 53.21,
-        "after": 3.61
+        "before": 49.233,
+        "after": 2.523
       },
       "samples_ms": {
         "before": [
-          885.689,
-          1105.625,
-          903.858
+          606.424,
+          505.924,
+          595.786
         ],
         "after": [
-          188.604,
-          114.847,
-          76.069
+          95.155,
+          26.825,
+          56.466
         ]
       },
-      "speedup": 7.87
+      "speedup": 10.55
     },
     {
       "case": "huge_membership_100000",
@@ -236,29 +236,371 @@
         "after": 2
       },
       "elapsed_ms": {
-        "before": 8576.929,
-        "after": 1015.279
+        "before": 7917.808,
+        "after": 855.782
       },
       "cpu_ms": {
-        "before": 258.115,
-        "after": 200.944
+        "before": 276.692,
+        "after": 27.582
       },
       "samples_ms": {
         "before": [
-          8576.929,
-          8690.087,
-          6606.692
+          7917.808,
+          9309.766,
+          5390.461
         ],
         "after": [
-          497.408,
-          1285.413,
-          1015.279
+          1018.815,
+          855.782,
+          522.767
         ]
       },
-      "speedup": 8.45,
+      "speedup": 9.25,
       "peak_python_mib": {
-        "before": 16.66,
-        "after": 29.48
+        "before": 16.67,
+        "after": 7.18
+      },
+      "membership_explain": {
+        "before": {
+          "Plan": {
+            "Node Type": "Hash Join",
+            "Parallel Aware": false,
+            "Async Capable": false,
+            "Join Type": "Inner",
+            "Startup Cost": 811.11,
+            "Total Cost": 3092.62,
+            "Plan Rows": 960,
+            "Plan Width": 15,
+            "Actual Startup Time": 108.786,
+            "Actual Total Time": 109.227,
+            "Actual Rows": 1000.0,
+            "Actual Loops": 1,
+            "Disabled": false,
+            "Inner Unique": true,
+            "Hash Cond": "(c.id = cc.creative_id)",
+            "Shared Hit Blocks": 0,
+            "Shared Read Blocks": 0,
+            "Shared Dirtied Blocks": 0,
+            "Shared Written Blocks": 0,
+            "Local Hit Blocks": 732,
+            "Local Read Blocks": 48,
+            "Local Dirtied Blocks": 0,
+            "Local Written Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Seq Scan",
+                "Parent Relationship": "Outer",
+                "Parallel Aware": false,
+                "Async Capable": false,
+                "Relation Name": "creatives",
+                "Alias": "c",
+                "Startup Cost": 0.0,
+                "Total Cost": 2019.0,
+                "Plan Rows": 100000,
+                "Plan Width": 15,
+                "Actual Startup Time": 0.021,
+                "Actual Total Time": 24.819,
+                "Actual Rows": 100000.0,
+                "Actual Loops": 1,
+                "Disabled": false,
+                "Filter": "(buyer_id = 'buyer'::text)",
+                "Rows Removed by Filter": 0,
+                "Shared Hit Blocks": 0,
+                "Shared Read Blocks": 0,
+                "Shared Dirtied Blocks": 0,
+                "Shared Written Blocks": 0,
+                "Local Hit Blocks": 730,
+                "Local Read Blocks": 39,
+                "Local Dirtied Blocks": 0,
+                "Local Written Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0
+              },
+              {
+                "Node Type": "Hash",
+                "Parent Relationship": "Inner",
+                "Parallel Aware": false,
+                "Async Capable": false,
+                "Startup Cost": 799.11,
+                "Total Cost": 799.11,
+                "Plan Rows": 960,
+                "Plan Width": 15,
+                "Actual Startup Time": 0.516,
+                "Actual Total Time": 0.519,
+                "Actual Rows": 1000.0,
+                "Actual Loops": 1,
+                "Disabled": false,
+                "Hash Buckets": 1024,
+                "Original Hash Buckets": 1024,
+                "Hash Batches": 1,
+                "Original Hash Batches": 1,
+                "Peak Memory Usage": 56,
+                "Shared Hit Blocks": 0,
+                "Shared Read Blocks": 0,
+                "Shared Dirtied Blocks": 0,
+                "Shared Written Blocks": 0,
+                "Local Hit Blocks": 2,
+                "Local Read Blocks": 9,
+                "Local Dirtied Blocks": 0,
+                "Local Written Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": [
+                  {
+                    "Node Type": "Bitmap Heap Scan",
+                    "Parent Relationship": "Outer",
+                    "Parallel Aware": false,
+                    "Async Capable": false,
+                    "Relation Name": "creative_campaigns",
+                    "Alias": "cc",
+                    "Startup Cost": 11.73,
+                    "Total Cost": 799.11,
+                    "Plan Rows": 960,
+                    "Plan Width": 15,
+                    "Actual Startup Time": 0.061,
+                    "Actual Total Time": 0.298,
+                    "Actual Rows": 1000.0,
+                    "Actual Loops": 1,
+                    "Disabled": false,
+                    "Recheck Cond": "(campaign_id = 'campaign-100'::text)",
+                    "Rows Removed by Index Recheck": 0,
+                    "Exact Heap Blocks": 9,
+                    "Lossy Heap Blocks": 0,
+                    "Shared Hit Blocks": 0,
+                    "Shared Read Blocks": 0,
+                    "Shared Dirtied Blocks": 0,
+                    "Shared Written Blocks": 0,
+                    "Local Hit Blocks": 2,
+                    "Local Read Blocks": 9,
+                    "Local Dirtied Blocks": 0,
+                    "Local Written Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0,
+                    "Plans": [
+                      {
+                        "Node Type": "Bitmap Index Scan",
+                        "Parent Relationship": "Outer",
+                        "Parallel Aware": false,
+                        "Async Capable": false,
+                        "Index Name": "creative_campaigns_campaign_id_idx",
+                        "Startup Cost": 0.0,
+                        "Total Cost": 11.49,
+                        "Plan Rows": 960,
+                        "Plan Width": 0,
+                        "Actual Startup Time": 0.043,
+                        "Actual Total Time": 0.043,
+                        "Actual Rows": 1000.0,
+                        "Actual Loops": 1,
+                        "Disabled": false,
+                        "Index Cond": "(campaign_id = 'campaign-100'::text)",
+                        "Index Searches": 1,
+                        "Shared Hit Blocks": 0,
+                        "Shared Read Blocks": 0,
+                        "Shared Dirtied Blocks": 0,
+                        "Shared Written Blocks": 0,
+                        "Local Hit Blocks": 1,
+                        "Local Read Blocks": 1,
+                        "Local Dirtied Blocks": 0,
+                        "Local Written Blocks": 0,
+                        "Temp Read Blocks": 0,
+                        "Temp Written Blocks": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "Planning": {
+            "Shared Hit Blocks": 0,
+            "Shared Read Blocks": 0,
+            "Shared Dirtied Blocks": 0,
+            "Shared Written Blocks": 0,
+            "Local Hit Blocks": 8,
+            "Local Read Blocks": 8,
+            "Local Dirtied Blocks": 0,
+            "Local Written Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0
+          },
+          "Planning Time": 0.381,
+          "Triggers": [],
+          "Execution Time": 109.331
+        },
+        "after": {
+          "Plan": {
+            "Node Type": "Aggregate",
+            "Strategy": "Hashed",
+            "Partial Mode": "Simple",
+            "Parallel Aware": false,
+            "Async Capable": false,
+            "Startup Cost": 6767.76,
+            "Total Cost": 6769.01,
+            "Plan Rows": 100,
+            "Plan Width": 51,
+            "Actual Startup Time": 1117.775,
+            "Actual Total Time": 1124.571,
+            "Actual Rows": 100.0,
+            "Actual Loops": 1,
+            "Disabled": false,
+            "Group Key": [
+              "cc.campaign_id"
+            ],
+            "Planned Partitions": 0,
+            "HashAgg Batches": 1,
+            "Peak Memory Usage": 4888,
+            "Disk Usage": 0,
+            "Shared Hit Blocks": 0,
+            "Shared Read Blocks": 0,
+            "Shared Dirtied Blocks": 0,
+            "Shared Written Blocks": 0,
+            "Local Hit Blocks": 194,
+            "Local Read Blocks": 1311,
+            "Local Dirtied Blocks": 0,
+            "Local Written Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Hash Join",
+                "Parent Relationship": "Outer",
+                "Parallel Aware": false,
+                "Async Capable": false,
+                "Join Type": "Inner",
+                "Startup Cost": 3486.25,
+                "Total Cost": 5767.76,
+                "Plan Rows": 100000,
+                "Plan Width": 100,
+                "Actual Startup Time": 392.375,
+                "Actual Total Time": 1019.17,
+                "Actual Rows": 100000.0,
+                "Actual Loops": 1,
+                "Disabled": false,
+                "Inner Unique": true,
+                "Hash Cond": "(c.id = cc.creative_id)",
+                "Shared Hit Blocks": 0,
+                "Shared Read Blocks": 0,
+                "Shared Dirtied Blocks": 0,
+                "Shared Written Blocks": 0,
+                "Local Hit Blocks": 194,
+                "Local Read Blocks": 1311,
+                "Local Dirtied Blocks": 0,
+                "Local Written Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": [
+                  {
+                    "Node Type": "Seq Scan",
+                    "Parent Relationship": "Outer",
+                    "Parallel Aware": false,
+                    "Async Capable": false,
+                    "Relation Name": "creatives",
+                    "Alias": "c",
+                    "Startup Cost": 0.0,
+                    "Total Cost": 2019.0,
+                    "Plan Rows": 100000,
+                    "Plan Width": 89,
+                    "Actual Startup Time": 0.01,
+                    "Actual Total Time": 235.422,
+                    "Actual Rows": 100000.0,
+                    "Actual Loops": 1,
+                    "Disabled": false,
+                    "Filter": "(buyer_id = 'buyer'::text)",
+                    "Rows Removed by Filter": 0,
+                    "Shared Hit Blocks": 0,
+                    "Shared Read Blocks": 0,
+                    "Shared Dirtied Blocks": 0,
+                    "Shared Written Blocks": 0,
+                    "Local Hit Blocks": 3,
+                    "Local Read Blocks": 766,
+                    "Local Dirtied Blocks": 0,
+                    "Local Written Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0
+                  },
+                  {
+                    "Node Type": "Hash",
+                    "Parent Relationship": "Inner",
+                    "Parallel Aware": false,
+                    "Async Capable": false,
+                    "Startup Cost": 2236.25,
+                    "Total Cost": 2236.25,
+                    "Plan Rows": 100000,
+                    "Plan Width": 26,
+                    "Actual Startup Time": 391.624,
+                    "Actual Total Time": 391.626,
+                    "Actual Rows": 100000.0,
+                    "Actual Loops": 1,
+                    "Disabled": false,
+                    "Hash Buckets": 131072,
+                    "Original Hash Buckets": 131072,
+                    "Hash Batches": 1,
+                    "Original Hash Batches": 1,
+                    "Peak Memory Usage": 6858,
+                    "Shared Hit Blocks": 0,
+                    "Shared Read Blocks": 0,
+                    "Shared Dirtied Blocks": 0,
+                    "Shared Written Blocks": 0,
+                    "Local Hit Blocks": 191,
+                    "Local Read Blocks": 545,
+                    "Local Dirtied Blocks": 0,
+                    "Local Written Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0,
+                    "Plans": [
+                      {
+                        "Node Type": "Seq Scan",
+                        "Parent Relationship": "Outer",
+                        "Parallel Aware": false,
+                        "Async Capable": false,
+                        "Relation Name": "creative_campaigns",
+                        "Alias": "cc",
+                        "Startup Cost": 0.25,
+                        "Total Cost": 2236.25,
+                        "Plan Rows": 100000,
+                        "Plan Width": 26,
+                        "Actual Startup Time": 0.014,
+                        "Actual Total Time": 188.756,
+                        "Actual Rows": 100000.0,
+                        "Actual Loops": 1,
+                        "Disabled": false,
+                        "Filter": "(campaign_id = ANY ('{campaign-100,campaign-99,campaign-98,campaign-97,campaign-96,campaign-95,campaign-94,campaign-93,campaign-92,campaign-91,campaign-90,campaign-89,campaign-88,campaign-87,campaign-86,campaign-85,campaign-84,campaign-83,campaign-82,campaign-81,campaign-80,campaign-79,campaign-78,campaign-77,campaign-76,campaign-75,campaign-74,campaign-73,campaign-72,campaign-71,campaign-70,campaign-69,campaign-68,campaign-67,campaign-66,campaign-65,campaign-64,campaign-63,campaign-62,campaign-61,campaign-60,campaign-59,campaign-58,campaign-57,campaign-56,campaign-55,campaign-54,campaign-53,campaign-52,campaign-51,campaign-50,campaign-49,campaign-48,campaign-47,campaign-46,campaign-45,campaign-44,campaign-43,campaign-42,campaign-41,campaign-40,campaign-39,campaign-38,campaign-37,campaign-36,campaign-35,campaign-34,campaign-33,campaign-32,campaign-31,campaign-30,campaign-29,campaign-28,campaign-27,campaign-26,campaign-25,campaign-24,campaign-23,campaign-22,campaign-21,campaign-20,campaign-19,campaign-18,campaign-17,campaign-16,campaign-15,campaign-14,campaign-13,campaign-12,campaign-11,campaign-10,campaign-9,campaign-8,campaign-7,campaign-6,campaign-5,campaign-4,campaign-3,campaign-2,campaign-1}'::text[]))",
+                        "Rows Removed by Filter": 0,
+                        "Shared Hit Blocks": 0,
+                        "Shared Read Blocks": 0,
+                        "Shared Dirtied Blocks": 0,
+                        "Shared Written Blocks": 0,
+                        "Local Hit Blocks": 191,
+                        "Local Read Blocks": 545,
+                        "Local Dirtied Blocks": 0,
+                        "Local Written Blocks": 0,
+                        "Temp Read Blocks": 0,
+                        "Temp Written Blocks": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "Planning": {
+            "Shared Hit Blocks": 0,
+            "Shared Read Blocks": 0,
+            "Shared Dirtied Blocks": 0,
+            "Shared Written Blocks": 0,
+            "Local Hit Blocks": 16,
+            "Local Read Blocks": 0,
+            "Local Dirtied Blocks": 0,
+            "Local Written Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0
+          },
+          "Planning Time": 0.647,
+          "Triggers": [],
+          "Execution Time": 1124.781
+        }
       }
     },
     {
@@ -274,26 +616,26 @@
         "after": 102
       },
       "elapsed_ms": {
-        "before": 1003.656,
-        "after": 270.734
+        "before": 1595.504,
+        "after": 513.948
       },
       "cpu_ms": {
-        "before": 83.796,
-        "after": 23.311
+        "before": 80.617,
+        "after": 26.426
       },
       "samples_ms": {
         "before": [
-          1003.656,
-          974.501,
-          1418.732
+          2000.852,
+          1595.504,
+          1122.117
         ],
         "after": [
-          270.734,
-          228.266,
-          309.288
+          668.339,
+          513.948,
+          288.045
         ]
       },
-      "speedup": 3.71
+      "speedup": 3.1
     },
     {
       "case": "country_100_1ms",
@@ -308,26 +650,26 @@
         "after": 202
       },
       "elapsed_ms": {
-        "before": 1610.394,
-        "after": 520.533
+        "before": 1217.653,
+        "after": 481.18
       },
       "cpu_ms": {
-        "before": 84.108,
-        "after": 53.702
+        "before": 102.401,
+        "after": 46.98
       },
       "samples_ms": {
         "before": [
-          1075.35,
-          1610.394,
-          1913.867
+          1321.846,
+          1087.057,
+          1217.653
         ],
         "after": [
-          520.339,
-          520.533,
-          981.92
+          481.18,
+          511.485,
+          293.911
         ]
       },
-      "speedup": 3.09
+      "speedup": 2.53
     }
   ]
 }
