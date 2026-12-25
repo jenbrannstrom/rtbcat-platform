@@ -5,10 +5,13 @@ Creates and refreshes daily summary tables for RTB analytics endpoints.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
-from datetime import date, datetime
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime
+from functools import partial
 from typing import Optional
 
 from google.cloud import bigquery
@@ -23,6 +26,10 @@ from services.precompute_utils import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Upload background tasks and the queue worker share this process. Allow only
+# one RTB BigQuery read at a time, including when a caller is cancelled mid-read.
+_RTB_READ_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rtb-bigquery")
 
 
 RTB_TABLES_SQL = [
@@ -184,7 +191,8 @@ async def refresh_rtb_summaries(
     )
     run_id = str(uuid.uuid4())
     run_started_at = datetime.utcnow().isoformat()
-    client = get_bigquery_client()
+    loop = asyncio.get_running_loop()
+    client = await loop.run_in_executor(_RTB_READ_EXECUTOR, get_bigquery_client)
     bidstream_table = build_table_ref(
         client, table_env="BIGQUERY_RTB_BIDSTREAM_TABLE", default_table="rtb_bidstream"
     )
@@ -211,16 +219,18 @@ async def refresh_rtb_summaries(
         )
     )
 
-    def _run_rtb_query(*, sql: str, params: list[bigquery.QueryParameter]):
-        return run_query(
+    async def _run_rtb_query(*, sql: str, params: list[bigquery.QueryParameter]):
+        read = partial(
+            run_query,
             client,
             sql=sql,
             params=params,
             timeout_seconds=query_timeout_seconds,
             max_retries=query_max_retries,
         )
+        return await loop.run_in_executor(_RTB_READ_EXECUTOR, read)
 
-    funnel_rows = _run_rtb_query(
+    funnel_rows = await _run_rtb_query(
         sql=f"""
             SELECT
                 metric_date,
@@ -252,7 +262,7 @@ async def refresh_rtb_summaries(
     # Buyer-level spend comes only from the canonical Google buyer-auction report.
     # Other performance report shapes also contain Spend but are dimensional
     # subsets; adding them together double-counts the same buyer/day.
-    buyer_spend_rows = _run_rtb_query(
+    buyer_spend_rows = await _run_rtb_query(
         sql=f"""
             SELECT
                 metric_date,
@@ -281,7 +291,7 @@ async def refresh_rtb_summaries(
             ),
         ],
     )
-    platform_rows = _run_rtb_query(
+    platform_rows = await _run_rtb_query(
         sql=f"""
             WITH buyer_spend_platform AS (
                 SELECT
@@ -357,7 +367,7 @@ async def refresh_rtb_summaries(
             ),
         ],
     )
-    publisher_rows = _run_rtb_query(
+    publisher_rows = await _run_rtb_query(
         sql=f"""
             SELECT
                 SUM(bids_in_auction) AS bids_in_auction,
@@ -391,7 +401,7 @@ async def refresh_rtb_summaries(
             ),
         ],
     )
-    geo_rows = _run_rtb_query(
+    geo_rows = await _run_rtb_query(
         sql=f"""
             SELECT
                 SUM(bids_in_auction) AS bids_in_auction,
@@ -424,7 +434,7 @@ async def refresh_rtb_summaries(
             ),
         ],
     )
-    app_rows = _run_rtb_query(
+    app_rows = await _run_rtb_query(
         sql=f"""
             SELECT
                 metric_date,
@@ -458,7 +468,7 @@ async def refresh_rtb_summaries(
             ),
         ],
     )
-    app_size_rows = _run_rtb_query(
+    app_size_rows = await _run_rtb_query(
         sql=f"""
             SELECT
                 metric_date,
@@ -497,7 +507,7 @@ async def refresh_rtb_summaries(
             ),
         ],
     )
-    app_country_rows = _run_rtb_query(
+    app_country_rows = await _run_rtb_query(
         sql=f"""
             SELECT
                 metric_date,
@@ -534,7 +544,7 @@ async def refresh_rtb_summaries(
             ),
         ],
     )
-    app_creative_rows = _run_rtb_query(
+    app_creative_rows = await _run_rtb_query(
         sql=f"""
             SELECT
                 metric_date,
