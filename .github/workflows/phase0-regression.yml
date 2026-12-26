@@ -75,5 +75,5 @@ jobs:
           key: next-webpack-${{ runner.os }}-${{ hashFiles('dashboard/package-lock.json', 'dashboard/next.config.*', 'dashboard/tsconfig.json') }}-${{ hashFiles('dashboard/src/**', 'dashboard/public/**') }}
           restore-keys: |
             next-webpack-${{ runner.os }}-${{ hashFiles('dashboard/package-lock.json', 'dashboard/next.config.*', 'dashboard/tsconfig.json') }}-
-      - run: npm --prefix dashboard ci --no-audit --no-fund
+      - run: npm --prefix dashboard ci --prefer-offline --no-audit --no-fund
       - run: make phase0-dashboard-build v1-pretargeting-dashboard
