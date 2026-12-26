@@ -188,6 +188,12 @@ def _request_target(parsed: ParseResult) -> str:
     return urlunparse(("", "", parsed.path or "/", parsed.params, parsed.query, ""))
 
 
+def _redirect_location(status: int, headers: Mapping[str, str]) -> Optional[str]:
+    if status in _REDIRECT_STATUSES:
+        return headers.get("location")
+    return None
+
+
 def _request_once(
     target: _ResolvedTarget,
     *,
@@ -215,16 +221,21 @@ def _request_once(
             body=data,
             headers=dict(headers),
         )
-        response = connection.getresponse()
-        body = response.read(max_response_bytes + 1)
-        if len(body) > max_response_bytes:
-            raise ValueError("Public HTTP response exceeded the size limit")
-        return PublicHTTPResponse(
-            status=int(response.status),
-            body=body,
-            headers={key.lower(): value for key, value in response.getheaders()},
-            url=target.parsed.geturl(),
-        )
+        with connection.getresponse() as response:
+            response_headers = {
+                key.lower(): value for key, value in response.getheaders()
+            }
+            body = b""
+            if not _redirect_location(response.status, response_headers):
+                body = response.read(max_response_bytes + 1)
+                if len(body) > max_response_bytes:
+                    raise ValueError("Public HTTP response exceeded the size limit")
+            return PublicHTTPResponse(
+                status=int(response.status),
+                body=body,
+                headers=response_headers,
+                url=target.parsed.geturl(),
+            )
     finally:
         connection.close()
 
@@ -253,7 +264,8 @@ def request_public_http_url(
     Every hop is resolved immediately before connection, all resolved addresses
     must be globally routable, and the socket connects to one of those exact
     numeric addresses. Redirects are followed manually so their destinations
-    receive the same validation.
+    receive the same validation. Responses with a redirect destination are
+    closed after their headers. max_response_bytes bounds the returned body.
     """
     if timeout <= 0:
         raise ValueError("timeout must be greater than zero")
@@ -280,8 +292,8 @@ def request_public_http_url(
             timeout=timeout,
             max_response_bytes=max_response_bytes,
         )
-        location = response.headers.get("location")
-        if response.status not in _REDIRECT_STATUSES or not location:
+        location = _redirect_location(response.status, response.headers)
+        if not location:
             return response
         if redirects_followed >= max_redirects:
             raise ValueError("Public HTTP request exceeded the redirect limit")
