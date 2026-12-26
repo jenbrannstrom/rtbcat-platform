@@ -40,19 +40,28 @@ permissions:
   contents: read
 
 jobs:
-  v1-regression:
-    name: Run v1 Regression Suite
+  backend:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
+      - uses: actions/checkout@v4
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: "pip"
 
+      - run: pip install -r requirements-dev.txt
+      - run: make phase0-regression v1-conversion-regression v1-pretargeting-python
+      - name: Canary CLI sanity
+        run: |
+          make help
+          python3 scripts/v1_canary_smoke.py --help
+          bash scripts/run_v1_canary_smoke.sh --help
+
+  dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -60,17 +69,14 @@ jobs:
           cache: "npm"
           cache-dependency-path: "dashboard/package-lock.json"
 
-      - name: Install Python dependencies
-        run: pip install -r requirements-dev.txt
+      - run: npm --prefix dashboard ci
+      - run: make phase0-dashboard-build v1-pretargeting-dashboard
 
-      - name: Install dashboard dependencies
-        run: npm --prefix dashboard ci
-
-      - name: Run v1 gate
-        run: make v1-gate
-
-      - name: Canary CLI sanity
-        run: |
-          make help
-          python3 scripts/v1_canary_smoke.py --help
-          bash scripts/run_v1_canary_smoke.sh --help
+  v1-regression:
+    name: Run v1 Regression Suite
+    needs: [backend, dashboard]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both suites to pass
+        run: test "${{ needs.backend.result }}" = success && test "${{ needs.dashboard.result }}" = success
