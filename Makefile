@@ -179,7 +179,10 @@ phase0-dashboard-build:
 phase0-gate: phase0-regression phase0-dashboard-build
 
 .PHONY: v1-pretargeting-regression
-v1-pretargeting-regression:
+v1-pretargeting-regression: v1-pretargeting-python v1-pretargeting-dashboard
+
+.PHONY: v1-pretargeting-python v1-pretargeting-dashboard
+v1-pretargeting-python:
 	pytest -q \
 	  tests/test_actions_service.py \
 	  tests/test_actions_service_apply_refresh.py \
@@ -189,6 +192,8 @@ v1-pretargeting-regression:
 	  tests/test_pretargeting_service_cache.py \
 	  tests/test_changes_service_cache.py \
 	  tests/test_cross_seat_authz_regression.py
+
+v1-pretargeting-dashboard:
 	cd dashboard && node_modules/.bin/vitest run src/__tests__/pretargeting-refresh.test.ts
 
 v1-gate: phase0-gate v1-conversion-regression v1-pretargeting-regression
