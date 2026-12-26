@@ -312,31 +312,39 @@ class SizeCoverageAnalyzer:
         covered_sizes = []
         gaps = []
 
-        # Build a lookup for just the size part (without format) for more flexible matching
-        creative_size_only = {size.split('|')[0] for size in creative_sizes.keys()}
+        creative_count_by_size: Optional[dict[str, int]] = None
 
         # Check each size in traffic
         for key, traffic in traffic_by_size.items():
             size_only = traffic['size']
 
-            # Flexible creatives can serve without an exact size match. Require
-            # at least 1% observed delivery before inferring coverage from traffic.
-            has_creative = (
-                key in creative_sizes or size_only in creative_size_only
-                or (traffic["reached_queries"] > 0 and traffic["impressions"] * 100 >= traffic["reached_queries"])
-            )
+            inventory = creative_sizes.get(key)
+            if inventory is not None:
+                creative_count = inventory['creative_count']
+            else:
+                if creative_count_by_size is None:
+                    creative_count_by_size = {}
+                    for inventory_key, item in creative_sizes.items():
+                        size = inventory_key.partition('|')[0]
+                        creative_count_by_size[size] = (
+                            creative_count_by_size.get(size, 0) + item['creative_count']
+                        )
+                creative_count = creative_count_by_size.get(size_only)
 
-            if has_creative:
-                # We have creatives for this size
-                creative_count = 0
-                if key in creative_sizes:
-                    creative_count = creative_sizes[key]['creative_count']
-                else:
-                    # Sum up all creatives for this size across formats
-                    creative_count = sum(
-                        v['creative_count'] for k, v in creative_sizes.items()
-                        if k.startswith(f"{size_only}|")
-                    )
+                # Flexible creatives can also qualify through at least 1% observed delivery.
+                if (
+                    creative_count is None and traffic["reached_queries"] > 0
+                    and traffic["impressions"] * 100 >= traffic["reached_queries"]
+                ):
+                    creative_count = 0
+                    if '|' in size_only:
+                        # A compound size can still match the full stored key prefix.
+                        prefix = f"{size_only}|"
+                        creative_count = sum(
+                            item['creative_count'] for k, item in creative_sizes.items() if k.startswith(prefix)
+                        )
+
+            if creative_count is not None:
                 if creative_count == 0:
                     creative_count = creative_counts_from_traffic.get(size_only, 0)
 
