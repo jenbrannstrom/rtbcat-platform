@@ -818,13 +818,15 @@ async def list_campaigns(
             buyer_id=buyer_id,
         )
 
+        creative_summaries = await svc.get_campaign_creative_summaries(
+            [campaign.id for campaign in campaigns], buyer_id=buyer_id
+        )
+
         result = []
         for campaign in campaigns:
-            # Get creative IDs for this campaign
-            creative_ids = await svc.get_campaign_creatives(campaign.id, buyer_id=buyer_id)
-
-            # Phase 29: Count disapproved creatives in this campaign
-            disapproved_count = await svc.count_disapproved_creatives(creative_ids)
+            summary = creative_summaries[campaign.id]
+            creative_ids = summary["creative_ids"]
+            disapproved_count = summary["disapproved_count"]
 
             campaign_data = {
                 "id": campaign.id,
