@@ -1,0 +1,512 @@
+{
+  "baselineCommit": "b925eea359fc44976354c99bd1ab0b08b3748e51",
+  "measuredAt": "2026-12-25T21:33:42.189Z",
+  "node": "v22.16.0",
+  "flags": [
+    "--expose-gc"
+  ],
+  "platform": "linux x64",
+  "cpu": "AMD EPYC-Genoa Processor",
+  "availableParallelism": 1,
+  "samplesNote": "Median per-call runtime; setup/transpile/parity/heap samples excluded. Alternating order after warmup. No outlier removal.",
+  "memoryNote": "Heap delta immediately after one call with GC before it: includes result plus uncollected garbage; not peak or retained heap. Selected-ID index has O(unique selection) entries.",
+  "simulationNote": "Local Node microbenchmark; not a browser or end-to-end latency measurement.",
+  "rows": [
+    {
+      "campaigns": 10,
+      "perCampaign": 100,
+      "selected": 1,
+      "distribution": "early",
+      "type": "string",
+      "samples": 9,
+      "iterations": 200,
+      "parity": true,
+      "baselineMs": 0.002519889999998668,
+      "optimizedMs": 0.002386485000001812,
+      "speedup": 1.0559002046929917,
+      "baselineSamplesMs": [
+        0.0027133800000001427,
+        0.0023207949999959963,
+        0.0025038200000017242,
+        0.0024956049999991592,
+        0.031971760000001265,
+        0.0026558900000009087,
+        0.0028604450000011637,
+        0.0022968600000012884,
+        0.002519889999998668
+      ],
+      "optimizedSamplesMs": [
+        0.002189655000001949,
+        0.002386485000001812,
+        0.002219945000001644,
+        0.0021575500000017202,
+        0.002546430000002147,
+        0.0032803699999976745,
+        0.0024477350000006483,
+        0.002574770000001081,
+        0.002165520000003198
+      ],
+      "baselineHeapDeltaBytes": 4888,
+      "optimizedHeapDeltaBytes": 4656
+    },
+    {
+      "campaigns": 100,
+      "perCampaign": 100,
+      "selected": 100,
+      "distribution": "early",
+      "type": "string",
+      "samples": 7,
+      "iterations": 1,
+      "parity": true,
+      "baselineMs": 0.24737699999968754,
+      "optimizedMs": 0.04874199999994744,
+      "speedup": 5.075232858724597,
+      "baselineSamplesMs": [
+        0.24301199999990786,
+        0.424221000000216,
+        0.24737699999968754,
+        0.26129799999944225,
+        0.2672160000001895,
+        0.2442829999999958,
+        0.23823300000003655
+      ],
+      "optimizedSamplesMs": [
+        0.05076499999995576,
+        0.04786999999942054,
+        0.05152599999928498,
+        0.04874199999994744,
+        0.05057599999963713,
+        0.04865200000040204,
+        0.04867299999932584
+      ],
+      "baselineHeapDeltaBytes": 99720,
+      "optimizedHeapDeltaBytes": 30552
+    },
+    {
+      "campaigns": 100,
+      "perCampaign": 1000,
+      "selected": 1000,
+      "distribution": "early",
+      "type": "string",
+      "samples": 3,
+      "iterations": 1,
+      "parity": true,
+      "baselineMs": 11.579509999999573,
+      "optimizedMs": 0.21045200000025943,
+      "speedup": 55.022095299570914,
+      "baselineSamplesMs": [
+        42.625575000000026,
+        11.579509999999573,
+        9.595064000000093
+      ],
+      "optimizedSamplesMs": [
+        0.20183799999995244,
+        0.21045200000025943,
+        0.2549879999996847
+      ],
+      "baselineHeapDeltaBytes": 59592,
+      "optimizedHeapDeltaBytes": 241400
+    },
+    {
+      "campaigns": 10,
+      "perCampaign": 100,
+      "selected": 1,
+      "distribution": "spread",
+      "type": "string",
+      "samples": 9,
+      "iterations": 200,
+      "parity": true,
+      "baselineMs": 0.0009700399999974252,
+      "optimizedMs": 0.0009651850000000195,
+      "speedup": 1.0050301237559696,
+      "baselineSamplesMs": [
+        0.0009700399999974252,
+        0.31590902500000084,
+        0.0009660850000000209,
+        0.011508484999999381,
+        0.0009609749999981432,
+        0.0009737949999998819,
+        0.011903120000001764,
+        0.00062367500000164,
+        0.0006425050000007104
+      ],
+      "optimizedSamplesMs": [
+        0.0009834600000021964,
+        0.0009651850000000195,
+        0.0008922699999993711,
+        0.0009549699999979566,
+        0.0008975350000036997,
+        0.0009618799999998373,
+        0.009419029999999112,
+        0.0009672349999982543,
+        0.0009953799999993863
+      ],
+      "baselineHeapDeltaBytes": 1680,
+      "optimizedHeapDeltaBytes": 1448
+    },
+    {
+      "campaigns": 100,
+      "perCampaign": 100,
+      "selected": 100,
+      "distribution": "spread",
+      "type": "string",
+      "samples": 7,
+      "iterations": 1,
+      "parity": true,
+      "baselineMs": 10.165670000000318,
+      "optimizedMs": 0.3455229999999574,
+      "speedup": 29.421109448579607,
+      "baselineSamplesMs": [
+        3.8385679999992135,
+        69.45601899999929,
+        10.165670000000318,
+        10.515560999999252,
+        8.039024000000609,
+        4.35845000000063,
+        71.65784600000006
+      ],
+      "optimizedSamplesMs": [
+        0.15748399999938556,
+        0.137894999999844,
+        0.4926819999991494,
+        0.39597799999955896,
+        0.31498699999974633,
+        0.3455229999999574,
+        0.45734899999933987
+      ],
+      "baselineHeapDeltaBytes": 4314152,
+      "optimizedHeapDeltaBytes": 33352
+    },
+    {
+      "campaigns": 100,
+      "perCampaign": 1000,
+      "selected": 1000,
+      "distribution": "spread",
+      "type": "string",
+      "samples": 3,
+      "iterations": 1,
+      "parity": true,
+      "baselineMs": 1091.5500080000002,
+      "optimizedMs": 4.380865000000995,
+      "speedup": 249.16312372094376,
+      "baselineSamplesMs": [
+        1600.2353879999991,
+        1091.5500080000002,
+        546.302991999999
+      ],
+      "optimizedSamplesMs": [
+        4.380865000000995,
+        7.5583650000007765,
+        1.5706330000011803
+      ],
+      "baselineHeapDeltaBytes": 2884056,
+      "optimizedHeapDeltaBytes": 197648
+    },
+    {
+      "campaigns": 10,
+      "perCampaign": 100,
+      "selected": 1,
+      "distribution": "late",
+      "type": "string",
+      "samples": 9,
+      "iterations": 200,
+      "parity": true,
+      "baselineMs": 0.007857420000000274,
+      "optimizedMs": 0.011299235000005865,
+      "speedup": 0.695393980211598,
+      "baselineSamplesMs": [
+        0.007708300000003874,
+        0.007686415000007401,
+        0.007743000000000393,
+        0.015110389999999824,
+        0.01611743999999817,
+        0.012826599999998507,
+        0.007857420000000274,
+        0.008501480000004448,
+        0.00778911500000504
+      ],
+      "optimizedSamplesMs": [
+        0.011299235000005865,
+        0.012620740000002115,
+        0.011148305000006076,
+        0.2789625599999999,
+        0.022060465000004116,
+        0.022549595000000408,
+        0.011072695000002568,
+        0.011065634999995381,
+        0.010935545000002093
+      ],
+      "baselineHeapDeltaBytes": 9208,
+      "optimizedHeapDeltaBytes": 9440
+    },
+    {
+      "campaigns": 100,
+      "perCampaign": 100,
+      "selected": 100,
+      "distribution": "late",
+      "type": "string",
+      "samples": 7,
+      "iterations": 1,
+      "parity": true,
+      "baselineMs": 8.719520000000557,
+      "optimizedMs": 0.17625199999929464,
+      "speedup": 49.47189251773286,
+      "baselineSamplesMs": [
+        10.784927000000607,
+        57.521459999999934,
+        8.265396000000692,
+        8.216653999999835,
+        8.161491000000751,
+        8.719520000000557,
+        8.859307000000626
+      ],
+      "optimizedSamplesMs": [
+        0.44023399999969115,
+        0.46308700000008685,
+        0.17625199999929464,
+        0.1487299999989773,
+        0.1590570000007574,
+        0.21085299999867857,
+        0.16179100000044855
+      ],
+      "baselineHeapDeltaBytes": 260272,
+      "optimizedHeapDeltaBytes": 23104
+    },
+    {
+      "campaigns": 100,
+      "perCampaign": 1000,
+      "selected": 1000,
+      "distribution": "late",
+      "type": "string",
+      "samples": 3,
+      "iterations": 1,
+      "parity": true,
+      "baselineMs": 7307.813935000002,
+      "optimizedMs": 1.6898619999992661,
+      "speedup": 4324.503382526606,
+      "baselineSamplesMs": [
+        7307.813935000002,
+        9205.403958999996,
+        5977.850470999998
+      ],
+      "optimizedSamplesMs": [
+        1.9995320000016363,
+        1.6898619999992661,
+        1.6253080000024056
+      ],
+      "baselineHeapDeltaBytes": 5602184,
+      "optimizedHeapDeltaBytes": 197824
+    },
+    {
+      "campaigns": 10,
+      "perCampaign": 100,
+      "selected": 1,
+      "distribution": "missing",
+      "type": "string",
+      "samples": 9,
+      "iterations": 200,
+      "parity": true,
+      "baselineMs": 0.006413739999989048,
+      "optimizedMs": 0.006216045000001031,
+      "speedup": 1.03180398468608,
+      "baselineSamplesMs": [
+        0.006262365000002319,
+        0.006241234999979497,
+        0.006209740000012971,
+        0.007649584999999206,
+        0.006369420000009995,
+        0.00688634500002081,
+        0.006413739999989048,
+        0.0065946100000292066,
+        0.007387239999989106
+      ],
+      "optimizedSamplesMs": [
+        0.006025810000028287,
+        0.0072312600000077505,
+        0.006214695000016946,
+        0.006245339999986754,
+        0.006216045000001031,
+        0.006224465000013879,
+        0.006190815000009025,
+        0.2213858800000162,
+        0.006137280000002647
+      ],
+      "baselineHeapDeltaBytes": 9208,
+      "optimizedHeapDeltaBytes": 8976
+    },
+    {
+      "campaigns": 100,
+      "perCampaign": 100,
+      "selected": 100,
+      "distribution": "missing",
+      "type": "string",
+      "samples": 7,
+      "iterations": 1,
+      "parity": true,
+      "baselineMs": 7.488769999996293,
+      "optimizedMs": 0.10851199999888195,
+      "speedup": 69.01328885352268,
+      "baselineSamplesMs": [
+        57.11778700000286,
+        7.648267000004125,
+        7.488769999996293,
+        7.497433000004094,
+        7.015756000000692,
+        6.964179000002332,
+        7.19321000000491
+      ],
+      "optimizedSamplesMs": [
+        0.11409000000276137,
+        0.10224200000084238,
+        0.1340490000002319,
+        0.12641900000016904,
+        0.10851199999888195,
+        0.10208199999760836,
+        0.10795899999357061
+      ],
+      "baselineHeapDeltaBytes": 260272,
+      "optimizedHeapDeltaBytes": 13160
+    },
+    {
+      "campaigns": 100,
+      "perCampaign": 1000,
+      "selected": 1000,
+      "distribution": "missing",
+      "type": "string",
+      "samples": 3,
+      "iterations": 1,
+      "parity": true,
+      "baselineMs": 2405.1884160000045,
+      "optimizedMs": 2.309867000003578,
+      "speedup": 1041.2670582316118,
+      "baselineSamplesMs": [
+        2405.1884160000045,
+        3810.301707999999,
+        1478.4822919999933
+      ],
+      "optimizedSamplesMs": [
+        2.309867000003578,
+        3.1219849999979488,
+        1.1152799999981653
+      ],
+      "baselineHeapDeltaBytes": 5602184,
+      "optimizedHeapDeltaBytes": 119544
+    },
+    {
+      "campaigns": 100,
+      "perCampaign": 1000,
+      "selected": 1,
+      "distribution": "late",
+      "type": "string",
+      "samples": 7,
+      "iterations": 5,
+      "parity": true,
+      "baselineMs": 1.2409007999987807,
+      "optimizedMs": 0.8318761999995331,
+      "speedup": 1.4916892681861522,
+      "baselineSamplesMs": [
+        2.254667799999879,
+        0.7615074000001186,
+        0.8032956000010018,
+        0.8475533999997424,
+        1.4369965999998384,
+        1.2860822000002372,
+        1.2409007999987807
+      ],
+      "optimizedSamplesMs": [
+        0.765623599999526,
+        0.8318761999995331,
+        0.7512761999998474,
+        0.7950391999998828,
+        1.6805309999996099,
+        8.200961800001096,
+        1.2302911999999195
+      ],
+      "baselineHeapDeltaBytes": 813608,
+      "optimizedHeapDeltaBytes": 813480
+    },
+    {
+      "campaigns": 100,
+      "perCampaign": 1000,
+      "selected": 2,
+      "distribution": "late",
+      "type": "string",
+      "samples": 7,
+      "iterations": 5,
+      "parity": true,
+      "baselineMs": 2.870089600000938,
+      "optimizedMs": 1.2025898000007147,
+      "speedup": 2.386590672895473,
+      "baselineSamplesMs": [
+        2.870089600000938,
+        9.267040200000338,
+        3.6415978000004543,
+        1.690125199999602,
+        1.6447620000006282,
+        1.8870304000010947,
+        7.1402509999999895
+      ],
+      "optimizedSamplesMs": [
+        1.7898478000002798,
+        2.619542599999113,
+        1.0498646000007283,
+        0.9965911999999661,
+        1.2527423999999883,
+        0.9772343999997247,
+        1.2025898000007147
+      ],
+      "baselineHeapDeltaBytes": 1618800,
+      "optimizedHeapDeltaBytes": 1464
+    },
+    {
+      "campaigns": 100,
+      "perCampaign": 1000,
+      "selected": 1000,
+      "distribution": "spread",
+      "type": "number",
+      "samples": 3,
+      "iterations": 1,
+      "parity": true,
+      "baselineMs": 2394.7208609999943,
+      "optimizedMs": 3.496845999994548,
+      "speedup": 684.8230837170776,
+      "baselineSamplesMs": [
+        2081.1367339999997,
+        2394.7208609999943,
+        4807.72236
+      ],
+      "optimizedSamplesMs": [
+        3.7961820000055013,
+        3.496845999994548,
+        2.9324070000002393
+      ],
+      "baselineHeapDeltaBytes": 4774784,
+      "optimizedHeapDeltaBytes": 2595280
+    },
+    {
+      "campaigns": 100,
+      "perCampaign": 1000,
+      "selected": 1000,
+      "distribution": "late",
+      "type": "number",
+      "samples": 3,
+      "iterations": 1,
+      "parity": true,
+      "baselineMs": 6436.141916000008,
+      "optimizedMs": 3.0033730000141077,
+      "speedup": 2142.9712246763143,
+      "baselineSamplesMs": [
+        6436.141916000008,
+        9598.523359999992,
+        3398.0150760000106
+      ],
+      "optimizedSamplesMs": [
+        3.389747000008356,
+        2.9687490000069374,
+        3.0033730000141077
+      ],
+      "baselineHeapDeltaBytes": 6671640,
+      "optimizedHeapDeltaBytes": 2597728
+    }
+  ]
+}

@@ -51,6 +51,7 @@ import {
   SortFilterControls,
 } from '@/components/campaigns';
 import type { Creative as PreviewCreative } from '@/types/api';
+import { groupCreativeIdsBySource } from '@/components/campaigns/group-creative-ids';
 
 // Local type alias for Creative used in this file
 type Creative = CampaignCreative;
@@ -390,25 +391,10 @@ export default function CampaignsPage() {
     if (targetClusterId === 'new-campaign') {
 
       // Remove from source clusters first
-      const idsBySource = new Map<string, string[]>();
-      idsToMove.forEach(id => {
-        let srcCluster = 'unassigned';
-        for (const campaign of campaigns) {
-          // Normalize to string comparison to handle API type variations
-          if (campaign.creative_ids.map(String).includes(String(id))) {
-            srcCluster = campaign.id;
-            break;
-          }
-        }
-        if (srcCluster !== 'unassigned') {
-          if (!idsBySource.has(srcCluster)) {
-            idsBySource.set(srcCluster, []);
-          }
-          idsBySource.get(srcCluster)!.push(id);
-        }
-      });
+      const idsBySource = groupCreativeIdsBySource(campaigns, idsToMove);
 
       for (const [srcCluster, ids] of idsBySource) {
+        if (srcCluster === 'unassigned') continue;
         await updateMutation.mutateAsync({
           id: srcCluster,
           data: { remove_creative_ids: ids },
@@ -435,22 +421,7 @@ export default function CampaignsPage() {
     }
 
     // Group IDs by their source cluster for efficient batch updates
-    const idsBySource = new Map<string, string[]>();
-    idsToMove.forEach(id => {
-      // Find which cluster this ID belongs to
-      let srcCluster = 'unassigned';
-      for (const campaign of campaigns) {
-        // Normalize to string comparison to handle API type variations
-        if (campaign.creative_ids.map(String).includes(String(id))) {
-          srcCluster = campaign.id;
-          break;
-        }
-      }
-      if (!idsBySource.has(srcCluster)) {
-        idsBySource.set(srcCluster, []);
-      }
-      idsBySource.get(srcCluster)!.push(id);
-    });
+    const idsBySource = groupCreativeIdsBySource(campaigns, idsToMove);
 
     // Remove from source clusters
     for (const [srcCluster, ids] of idsBySource) {

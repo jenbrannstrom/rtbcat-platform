@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
+    "bench:campaign-drag": "node --expose-gc benchmarks/campaign-drag.mjs",
     "test:dependency-security": "node --test tests/dependency-security.mjs",
     "audit:release": "npm run test:dependency-security && npm audit --include=dev --audit-level=low"
   },
