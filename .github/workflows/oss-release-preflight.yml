@@ -23,16 +23,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: |
-            requirements.txt
-            requirements-ai.txt
-            requirements-dev.txt
-            requirements-mcp.txt
 
+      - run: python -m pip install uv==0.14.0
       - name: Test connector protocol, publisher evidence and access boundaries
         run: |
-          pip install -r requirements-dev.txt -r requirements-mcp.txt
+          uv pip install --system -r requirements-dev.txt -r requirements-mcp.txt
           pytest -q \
             tests/test_publisher_lookup.py \
             tests/test_mcp_stdio_bridge.py \

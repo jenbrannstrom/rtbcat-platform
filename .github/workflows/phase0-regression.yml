@@ -48,9 +48,9 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: "pip"
 
-      - run: pip install -r requirements-dev.txt
+      - run: python -m pip install uv==0.14.0
+      - run: uv pip install --system -r requirements-dev.txt
       - run: make phase0-regression v1-conversion-regression v1-pretargeting-python
       - name: Canary CLI sanity
         run: |
@@ -69,14 +69,11 @@ jobs:
           cache: "npm"
           cache-dependency-path: "dashboard/package-lock.json"
 
-      - run: npm --prefix dashboard ci
+      - uses: actions/cache@v4
+        with:
+          path: dashboard/.next/cache
+          key: next-webpack-${{ runner.os }}-${{ hashFiles('dashboard/package-lock.json', 'dashboard/next.config.*', 'dashboard/tsconfig.json') }}-${{ hashFiles('dashboard/src/**', 'dashboard/public/**') }}
+          restore-keys: |
+            next-webpack-${{ runner.os }}-${{ hashFiles('dashboard/package-lock.json', 'dashboard/next.config.*', 'dashboard/tsconfig.json') }}-
+      - run: npm --prefix dashboard ci --no-audit --no-fund
       - run: make phase0-dashboard-build v1-pretargeting-dashboard
-
-  v1-regression:
-    name: Run v1 Regression Suite
-    needs: [backend, dashboard]
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Require both suites to pass
-        run: test "${{ needs.backend.result }}" = success && test "${{ needs.dashboard.result }}" = success
