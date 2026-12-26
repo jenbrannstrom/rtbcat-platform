@@ -306,7 +306,8 @@ def test_mcp_package_and_workflows_are_wired() -> None:
 
     assert '"mcp_server"' in pyproject
     assert '"mcp_server.tools"' in pyproject
-    assert "requirements-mcp.txt" in security
+    assert "bash scripts/audit_python_requirements.sh" in security
+    assert "requirements-mcp.txt" in (REPO_ROOT / "scripts/audit_python_requirements.sh").read_text()
     assert "tests/test_mcp_server_tools.py" in build
     assert "tests/test_mcp_server_auth_and_limits.py" in build
 
