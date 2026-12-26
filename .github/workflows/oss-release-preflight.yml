@@ -85,11 +85,7 @@ jobs:
       - name: Run pip-audit
         run: |
           pip install pip-audit
-          audit_fail=0
-          for req in requirements.txt requirements-ai.txt requirements-dev.txt requirements-mcp.txt; do
-            pip-audit -r "$req" || audit_fail=1
-          done
-          exit "$audit_fail"
+          bash scripts/audit_python_requirements.sh
 
   npm-audit:
     name: Node Dependency Audit
