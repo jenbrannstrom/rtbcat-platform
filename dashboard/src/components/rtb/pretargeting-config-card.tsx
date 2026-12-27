@@ -43,6 +43,7 @@ export interface PretargetingConfig {
 
 interface PretargetingConfigCardProps {
   config: PretargetingConfig;
+  days?: number;
   isExpanded?: boolean;
   onToggleExpand?: () => void;
 }
@@ -170,7 +171,7 @@ function resolveActiveMajorChangeType(
   return 'mixed';
 }
 
-export function PretargetingConfigCard({ config, isExpanded, onToggleExpand }: PretargetingConfigCardProps) {
+export function PretargetingConfigCard({ config, days = 7, isExpanded, onToggleExpand }: PretargetingConfigCardProps) {
   const { t } = useTranslation();
   const { selectedBuyerId } = useAccount();
   // Support both controlled and uncontrolled expansion
@@ -491,7 +492,7 @@ export function PretargetingConfigCard({ config, isExpanded, onToggleExpand }: P
   const configDetailHref = toBuyerScopedPath(
     `/bill_id/${encodeURIComponent(config.billing_id)}`,
     selectedBuyerId
-  );
+  ) + `?days=${days}`;
 
   return (
     <div
@@ -698,7 +699,7 @@ export function PretargetingConfigCard({ config, isExpanded, onToggleExpand }: P
                     ? 'text-orange-600'
                     : 'text-gray-700'
             )}
-            title="Wasted QPS (unfilled reached queries per second)"
+            title="Delivery gap (reached queries minus impressions per second)"
           >
             {config.has_performance && config.wasted_qps !== undefined
               ? `${formatQps(wastedQps)}/s`
@@ -714,7 +715,7 @@ export function PretargetingConfigCard({ config, isExpanded, onToggleExpand }: P
                   winRate < 30 && 'text-red-600'
                 )}
               >
-                {winRate.toFixed(1)}% {t.pretargeting.cardWinSuffix}
+                {winRate.toFixed(1)}%
               </span>
               <span
                 className={cn(

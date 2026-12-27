@@ -264,3 +264,38 @@ async def get_agent_creative_performance_batch(
         ),
     )
     return AgentCreativePerformanceBatchResponse(**response)
+
+
+@router.get("/config-investigation")
+async def get_agent_config_investigation(
+    request: Request,
+    buyer_id: str,
+    billing_id: str,
+    start_date: date,
+    end_date: date,
+    creative_id: str | None = None,
+    store=Depends(get_store),
+    context: AgentAuthContext = Depends(require_agent_creative_performance_context),
+    auth_service: AuthService = Depends(get_auth_service),
+) -> dict:
+    """Return bounded, buyer-scoped evidence for a campaign manager to review."""
+    from api.routers.analytics.common import validate_billing_id_ownership
+    from services.agent_token_service import AGENT_STATS_READ_SCOPE
+    from services.config_investigation_service import investigate_config
+
+    if AGENT_STATS_READ_SCOPE not in context.token.scopes:
+        raise HTTPException(403, "Agent token also requires agent:stats:read.")
+    resolved = await resolve_buyer_id(buyer_id, store=store, user=context.user)
+    if not resolved:
+        raise HTTPException(400, "buyer_id is required.")
+    _enforce_token_buyer(context, resolved)
+    await validate_billing_id_ownership(billing_id, resolved)
+    payload = await investigate_config(
+        resolved, billing_id, start_date, end_date, creative_id, agent=True
+    )
+    await _audit_creative_read(
+        request=request, context=context, auth_service=auth_service,
+        action="agent_config_investigation", resource_id=billing_id,
+        details=f"buyer_id={resolved}; window={start_date}..{end_date}",
+    )
+    return payload

@@ -779,10 +779,12 @@ class RtbBidstreamRepository:
                 COALESCE(SUM(d.reached_queries), 0) as total_reached,
                 COALESCE(SUM(d.impressions), 0) as total_impressions,
                 COALESCE(SUM(d.spend_micros), 0) as total_spend_micros,
+                MAX(d.creative_size) AS creative_size,
+                MAX(c.advertiser_name) AS advertiser_name,
                 MAX(c.detected_language) as detected_language,
                 MAX(c.detected_language_code) as detected_language_code
             FROM pretarg_creative_daily d
-            LEFT JOIN creatives c ON c.id = d.creative_id
+            LEFT JOIN creatives c ON c.id = d.creative_id AND c.buyer_id = d.buyer_account_id
             WHERE {" AND ".join(where)}
             GROUP BY d.creative_id
             ORDER BY {order_by}

@@ -27,7 +27,6 @@ import {
 
 interface RecommendedOptimizationsPanelProps {
   days?: number;
-  onConfigSelect?: (billingId: string) => void;
 }
 
 function formatNumber(n: number): string {
@@ -47,11 +46,11 @@ function formatQps(qps: number): string {
 // Individual recommendation card
 function RecommendationCard({
   recommendation,
-  onConfigSelect,
+  days,
   onDismiss,
 }: {
   recommendation: PretargetingRecommendation;
-  onConfigSelect?: (billingId: string) => void;
+  days: number;
   onDismiss: () => void;
 }) {
   const { selectedBuyerId } = useAccount();
@@ -129,7 +128,7 @@ function RecommendationCard({
                 <div className="mt-2 inline-flex items-center gap-1.5 px-2 py-1 bg-green-100 text-green-700 rounded-sm text-xs font-medium">
                   {recommendation.wasted_qps !== undefined && recommendation.wasted_qps > 0 ? (
                     <span>
-                      ~{formatQps(recommendation.wasted_qps)} wasted QPS
+                      ~{formatQps(recommendation.wasted_qps)} {recommendation.type === 'config_underperforming' ? 'delivery gap/s' : 'wasted QPS'}
                       {recommendation.estimated_savings?.qps_per_day
                         ? ` (${formatNumber(Math.round(recommendation.estimated_savings.qps_per_day))} queries/day)`
                         : ''}
@@ -163,13 +162,12 @@ function RecommendationCard({
             </button>
 
             {recommendation.data?.billing_id ? (
-              <button
-                type="button"
+              <Link
                 className="px-2.5 py-1 text-xs font-medium rounded-sm bg-blue-600 text-white hover:bg-blue-700 transition-colors"
-                onClick={() => onConfigSelect?.(recommendation.data!.billing_id!)}
+                href={toBuyerScopedPath(`/bill_id/${encodeURIComponent(recommendation.data.billing_id)}`, selectedBuyerId) + `?days=${days}`}
               >
-                Inspect config
-              </button>
+                Investigate spend
+              </Link>
             ) : (
               <Link
                 className="px-2.5 py-1 text-xs font-medium rounded-sm bg-blue-600 text-white hover:bg-blue-700 transition-colors"
@@ -252,7 +250,6 @@ function RecommendationCard({
 
 export function RecommendedOptimizationsPanel({
   days = 7,
-  onConfigSelect,
 }: RecommendedOptimizationsPanelProps) {
   const { t } = useTranslation();
   const enabled = process.env.NEXT_PUBLIC_ENABLE_RECOMMENDED_OPTIMIZATIONS !== 'false';
@@ -277,7 +274,7 @@ export function RecommendedOptimizationsPanel({
 
   // Generate recommendations from size coverage and config performance
   const recommendations: PretargetingRecommendation[] = [];
-  const windowSeconds = Math.max(days, 1) * 86400;
+  const windowSeconds = Math.max(configPerformance?.effective_days ?? days, 1) * 86400;
 
   // Size mismatch recommendations
   if (sizeCoverage?.gaps && sizeCoverage.gaps.length > 0) {
@@ -326,7 +323,7 @@ export function RecommendedOptimizationsPanel({
       .sort((a, b) => getConfigWastedQps(b) - getConfigWastedQps(a));
     for (const config of underperforming.slice(0, 2)) {
       const configWastedQps = getConfigWastedQps(config);
-      const configDailyWaste = Math.max(Number(config.reached) - Number(config.impressions), 0) / Math.max(days, 1);
+      const configDailyWaste = Math.max(Number(config.reached) - Number(config.impressions), 0) / Math.max(configPerformance.effective_days ?? days, 1);
       recommendations.push({
         id: `config-underperforming-${config.billing_id}`,
         type: 'config_underperforming',
@@ -434,7 +431,7 @@ export function RecommendedOptimizationsPanel({
             <RecommendationCard
               key={rec.id}
               recommendation={{ ...rec, id: rec.id || `rec-${index}` }}
-              onConfigSelect={onConfigSelect}
+              days={configPerformance?.effective_days ?? days}
               onDismiss={() => handleDismiss(rec.id || `rec-${index}`)}
             />
           ))}

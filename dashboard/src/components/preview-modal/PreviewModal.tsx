@@ -21,8 +21,10 @@ import {
 import { toBuyerScopedPath } from "@/lib/buyer-routes";
 import { useTranslation } from "@/contexts/i18n-context";
 
-import { formatSpend, formatNumber, formatCTR, formatCostMetric, getDataNotes, extractTrackingParams } from "./utils";
-import { CopyButton, MetricCard, DataNotesSection } from "./SharedComponents";
+import { extractTrackingParams } from "./utils";
+import { CreativeThumb } from "@/components/creative-thumb";
+import { PlacementReview, type ReviewConfig } from "./PlacementReview";
+import { CopyButton } from "./SharedComponents";
 import { VideoPreviewPlayer, HtmlPreviewFrame, NativePreviewCard } from "./PreviewRenderers";
 import { LanguageSection } from "./LanguageSection";
 import { GeoLinguisticSection } from "./GeoLinguisticSection";
@@ -31,6 +33,8 @@ interface PreviewModalProps {
   creative?: Creative;
   creativeId?: string;
   performance?: CreativePerformanceSummary;
+  days?: number;
+  config?: ReviewConfig;
   targetCountryCodes?: string[];
   onCreativeUpdate?: (creative: Creative) => void;
   onClose: () => void;
@@ -43,6 +47,8 @@ export function PreviewModal({
   creative: initialCreative,
   creativeId,
   performance,
+  days = 7,
+  config,
   targetCountryCodes,
   onCreativeUpdate,
   onClose,
@@ -57,8 +63,10 @@ export function PreviewModal({
   const [previewSource, setPreviewSource] = useState<"live" | "cache" | null>(null);
   const [previewMessage, setPreviewMessage] = useState<string | null>(null);
   const [showHtmlCode, setShowHtmlCode] = useState(false);
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const [isRefetchingLive, setIsRefetchingLive] = useState(false);
   const onCreativeUpdateRef = useRef(onCreativeUpdate);
+  const previewRef = useRef<HTMLDetailsElement>(null);
 
   useEffect(() => {
     onCreativeUpdateRef.current = onCreativeUpdate;
@@ -100,6 +108,7 @@ export function PreviewModal({
   useEffect(() => {
     if (!initialCreativeId) return;
     let cancelled = false;
+    setDestinationDiagnostics(null);
     setIsLoadingDestinationDiagnostics(true);
     setDestinationDiagnosticsError(null);
     getCreativeDestinationDiagnostics(initialCreativeId)
@@ -121,7 +130,7 @@ export function PreviewModal({
     return () => {
       cancelled = true;
     };
-  }, [initialCreativeId]);
+  }, [initialCreativeId, refreshVersion]);
 
   const refetchLive = async () => {
     if (!initialCreativeId) return;
@@ -130,9 +139,10 @@ export function PreviewModal({
       const resp = await getCreativeLive(initialCreativeId, {
         allowCacheFallback: false,
         refreshCache: true,
-        days: 7,
+        days,
       });
       setCreative(resp.creative);
+      setRefreshVersion((n) => n + 1);
       onCreativeUpdateRef.current?.(resp.creative);
       setPreviewSource(resp.source);
       setPreviewMessage(resp.message);
@@ -154,7 +164,7 @@ export function PreviewModal({
               {isLoadingFull && <Loader2 className="h-4 w-4 animate-spin" />}
               {isLoadingFull ? t.creatives.loadingCreativePreview : t.creatives.creativePreviewUnavailable}
             </div>
-            <button onClick={onClose} className="p-1 hover:bg-gray-100 rounded-sm">
+            <button onClick={onClose} aria-label={t.common.close} className="p-1 hover:bg-gray-100 rounded-sm">
               <X className="h-5 w-5" />
             </button>
           </div>
@@ -175,9 +185,6 @@ export function PreviewModal({
   const buyerId = creative.buyer_id || extractBuyerIdFromName(creative.name);
   const googleUrl = buyerId ? getGoogleAuthBuyersUrl(buyerId, creative.id) : null;
   const creativesPageHref = `${toBuyerScopedPath("/creatives", buyerId)}?search=${encodeURIComponent(creative.id)}`;
-
-  // Data notes
-  const dataNotes = getDataNotes(creative, performance);
 
   // Parse URLs and tracking params
   const htmlSnippet = creative.html?.snippet || "";
@@ -220,6 +227,8 @@ export function PreviewModal({
       ? destinationUrls
       : parseDestinationUrls(allRawUrls, urlLabelLocalizer);
   const primaryDestinationUrl = destinationUrls.find((u) => u.isPrimary)?.url;
+  const domain = parsedUrls.find((u) => u.isPrimary)?.domain;
+  const title = creative.advertiser_name || domain || appName || t.previewModal.creativeDetails;
   const trackingParams = extractTrackingParams(creative.final_url);
   const hasTrackingParams = Object.keys(trackingParams).length > 0;
   const effectiveSource = (creative.data_source?.source || previewSource || "cache") as "live" | "cache";
@@ -303,12 +312,22 @@ export function PreviewModal({
       <div className="absolute inset-0 bg-black/60" onClick={onClose} />
 
       {/* Modal */}
-      <div className="relative bg-white rounded-lg shadow-xl max-w-2xl w-full mx-4 max-h-[90vh] overflow-hidden flex flex-col">
+      <div role="dialog" aria-modal="true" aria-labelledby="creative-title" className="relative bg-white rounded-lg shadow-xl max-w-3xl w-full mx-4 max-h-[90vh] overflow-hidden flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b shrink-0">
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="text-lg font-semibold text-gray-900 font-mono truncate max-w-[400px]" title={creative.id}>#{creative.id}</h2>
+          <button className="mr-3 hidden w-20 shrink-0 overflow-hidden rounded-md sm:block" aria-label="Show creative preview"
+            onClick={() => {
+              const preview = previewRef.current;
+              if (preview) { preview.open = true; preview.scrollIntoView({ block: "nearest" }); }
+            }}>
+            <CreativeThumb creative={creative} size="sm" showSourceBadge={false}/>
+          </button>
+          <div className="min-w-0 flex-1">
+            <h2 id="creative-title" className="truncate text-lg font-semibold text-gray-900" title={title}>{title}</h2>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span>{getFormatLabel(creative.format)} {creative.width && creative.height ? `${creative.width}×${creative.height}` : ""}</span>
+              <span className={cn("badge", getStatusColor(creative.approval_status || ""))}>{formatApprovalStatus(creative.approval_status)}</span>
+              <span className="max-w-36 truncate font-mono text-gray-500" title={creative.id}>#{creative.id}</span>
               <CopyButton text={creative.id} className="shrink-0" />
               <span
                 className={cn(
@@ -347,13 +366,16 @@ export function PreviewModal({
               )}
             </div>
           </div>
-          <button onClick={onClose} className="ml-4 p-2 hover:bg-gray-100 rounded-full shrink-0">
+          <button onClick={onClose} aria-label={t.common.close} className="ml-4 p-2 hover:bg-gray-100 rounded-full shrink-0">
             <X className="h-5 w-5" />
           </button>
         </div>
 
         {/* Scrollable content */}
         <div className="overflow-y-auto flex-1">
+          <PlacementReview creative={creative} days={days} config={config} performance={performance} diagnostics={destinationDiagnostics}/>
+          <details ref={previewRef} className="border-t">
+            <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Creative preview and source</summary>
           {/* Preview Area */}
           <div className="bg-gray-50">
             {creative.format === "VIDEO" && <VideoPreviewPlayer creative={creative} />}
@@ -440,7 +462,7 @@ export function PreviewModal({
                       {showHtmlCode ? t.previewModal.hideHtml : t.previewModal.showHtml}
                     </button>
                     {showHtmlCode && (
-                      <pre className="mt-2 max-h-40 overflow-auto rounded-sm border bg-white p-2 text-[11px] text-gray-700">
+                      <pre className="mt-2 whitespace-pre-wrap break-all rounded-sm border bg-white p-2 text-[11px] text-gray-700">
                         {creative.html.snippet}
                       </pre>
                     )}
@@ -452,37 +474,13 @@ export function PreviewModal({
             </div>
           )}
 
-          {/* Performance Section */}
-          <div className="p-4 border-b">
-            {performance?.has_data ? (
-              <>
-                {/* 4-metric grid */}
-                <div className="grid grid-cols-4 gap-2">
-                  <MetricCard value={formatSpend(performance.total_spend_micros)} label={t.previewModal.spend} />
-                  <MetricCard value={formatNumber(performance.total_impressions)} label={t.previewModal.imps} />
-                  <MetricCard
-                    value={performance.clicks_available !== false ? formatNumber(performance.total_clicks) : "N/A"}
-                    label={t.previewModal.clicks}
-                  />
-                  <MetricCard
-                    value={performance.clicks_available !== false ? formatCTR(performance.ctr_percent) : "N/A"}
-                    label={t.previewModal.ctr}
-                  />
-                </div>
-                {/* CPM/CPC secondary */}
-                <div className="mt-2 text-xs text-gray-500 text-center">
-                  {t.previewModal.cpm}: {formatCostMetric(performance.avg_cpm_micros)} · {t.previewModal.cpc}:{" "}
-                  {performance.clicks_available !== false ? formatCostMetric(performance.avg_cpc_micros) : "N/A"}
-                </div>
-              </>
-            ) : (
-              <div className="text-center text-gray-400 py-2 text-xs">{t.previewModal.noPerformanceDataImportedYet}</div>
-            )}
-          </div>
-
+          </details>
+          <details className="border-t">
+            <summary className="cursor-pointer px-4 py-3 text-sm font-medium">{t.previewModal.languageAndCountry} · {creative.detected_language || t.previewModal.notAnalyzed}</summary>
           {/* Language + Country */}
           <div className="p-4 border-b">
             <LanguageSection
+              days={days}
               creative={creative}
               targetCountryCodes={targetCountryCodes}
               onLanguageUpdate={(language, languageCode) => {
@@ -505,17 +503,10 @@ export function PreviewModal({
             <GeoLinguisticSection creativeId={creative.id} />
           </div>
 
-          {/* Data Notes */}
-          {dataNotes.length > 0 && (
-            <div className="p-4 border-b">
-              <DataNotesSection notes={dataNotes} />
-            </div>
-          )}
-
-          {/* Two-Column Details Section */}
-          <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Left Column: Creative Details + Technical IDs */}
-            <div className="space-y-4">
+          </details>
+          <details className="border-t">
+            <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Destination, tracking and account details</summary>
+            <div className="space-y-3 p-4">
               {/* Creative Details */}
               <div className="bg-gray-50 rounded-lg p-3">
                 <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
@@ -606,10 +597,7 @@ export function PreviewModal({
                   )}
                 </div>
               </div>
-            </div>
 
-            {/* Right Column: Destination URLs + Tracking Params */}
-            <div className="space-y-4">
               {/* Destination URLs */}
               <div className="bg-gray-50 rounded-lg p-3">
                 <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
@@ -621,7 +609,7 @@ export function PreviewModal({
                       <div key={i} className="space-y-1">
                         <div className="flex items-center gap-2">
                           <span className="text-xs font-medium text-gray-500">{url.label}</span>
-                          {url.isPrimary && (
+                          {url.isPrimary && destinationDiagnostics?.resolved_destination_url === url.url && (
                             <span className="text-[10px] bg-green-100 text-green-700 px-1.5 py-0.5 rounded-sm">{t.previewModal.primary}</span>
                           )}
                         </div>
@@ -717,7 +705,7 @@ export function PreviewModal({
                         <span className="font-medium text-gray-500">Resolved:</span>{" "}
                         {destinationDiagnostics.resolved_destination_url || "(none)"}
                       </div>
-                      <div className="max-h-40 overflow-y-auto space-y-1">
+                      <div className="space-y-1">
                         {destinationDiagnostics.candidates.map((candidate: CreativeDestinationCandidate, idx: number) => (
                           <div
                             key={`${candidate.source}-${idx}`}
@@ -779,7 +767,7 @@ export function PreviewModal({
               </div>
 
             </div>
-          </div>
+          </details>
         </div>
       </div>
     </div>

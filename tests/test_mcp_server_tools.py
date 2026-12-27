@@ -398,3 +398,75 @@ async def test_connect_error_is_retryable_not_empty_result() -> None:
         "RTBcat Agent API is unreachable. Retry the request."
     )
     assert message["error"]["data"]["retryable"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name, args", [
+    ("rtbcat_search_creatives", {**SEARCH_ARGUMENTS, "country": "PHL"}),
+    ("rtbcat_get_creative_performance", {**PERFORMANCE_ARGUMENTS, "billing_id": "123"}),
+    ("rtbcat_investigate_config", {**WINDOW_ARGUMENTS, "billing_id": "123", "publisher_id": "abc"}),
+])
+async def test_unsupported_filters_never_broaden_scope(name, args):
+    async with MCPHarness() as harness:
+        message = await harness.call_tool(name, args)
+        assert message["error"]["code"] == -32602
+        assert harness.state.api_requests == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["reconciled", "non_reconciling"])
+async def test_investigate_config_from_alert_to_creative(monkeypatch, status):
+    from unittest.mock import AsyncMock
+
+    from api.routers.analytics.common import AnalyticsRepository
+    from services import config_investigation_service as service
+    from tests.mcp_server_test_support import quality_payload
+
+    args = dict(buyer_id=BUYER_A, billing_id="123", start_date="2026-08-01", end_date="2026-08-07")
+    monkeypatch.setattr(AnalyticsRepository, "get_bidder_id_for_buyer", AsyncMock(return_value="11"))
+    monkeypatch.setattr(AnalyticsRepository, "get_billing_ids_for_bidder", AsyncMock(return_value=["123"]))
+    quality = dict(quality_payload(status), warnings=[], allocated={"days_with_rows": 6})
+    monkeypatch.setattr(service.AgentDataQualityService, "get_data_quality", AsyncMock(return_value=quality))
+
+    async def rows(sql, params):
+        if "FROM buyer_seats" in sql:
+            assert params == (BUYER_A,)
+            return [{"currency_code": "USD"}]
+        assert params[:4] == (BUYER_A, args["start_date"], args["end_date"], "123")
+        if "FROM home_config_daily" in sql:
+            return [dict(reached=37460000, impressions=5469160, buyer_reached=100000000,
+                         buyer_impressions=30300000, auctions_won=0, bids_in_auction=0)]
+        if "FROM config_creative_daily" in sql:
+            assert params[4:] == (BUYER_A, CREATIVE_A, CREATIVE_A)
+            return [dict(creative_id=CREATIVE_A, size="320x50", format="HTML", reached=7600000,
+                         impressions=254000, spend_micros=160000000, config_spend_micros=800000000,
+                         sample_count=2, sample_cost=260000000, sample_imps=454000)]
+        if "FROM rtb_app_creative_daily" in sql:
+            assert params[4] == CREATIVE_A
+            return [dict(app_name="Example", spend_micros=20000000)]
+        return []
+
+    monkeypatch.setattr(service, "_rows", rows)
+    name = "rtbcat_investigate_config"
+    async with MCPHarness() as harness:
+        payload = harness.tool_payload(await harness.call_tool(name, {**args, "creative_id": CREATIVE_A}))
+        assert payload["requires_manager_approval"]
+        assert payload["reporting_days"] == 6
+        assert payload["funnel"]["delivery_pct"] == 14.6
+        assert payload["funnel"]["buyer_delivery_pct"] == 30.3
+        assert round(payload["funnel"]["delivery_gap_per_second"], 1) == 52.9
+        row, = payload["creatives"]
+        if status == "reconciled":
+            assert row["daily_spend_micros"] == 26666667
+            assert row["peer_cpm_micros"] == 500000
+            assert row["share_pct"] == 20
+        else:
+            assert payload["spend_figures_withheld"]
+            assert all(v is None for k, v in row.items() if k.endswith("_micros") or k == "share_pct")
+            assert payload["apps"][0]["spend_micros"] is None
+        for override, code in [({"billing_id": "999"}, 404), ({"buyer_id": BUYER_B}, 403),
+                               ({"end_date": "2026-12-01"}, 400)]:
+            error = await harness.call_tool(name, {**args, **override})
+            assert error["error"]["data"]["http_status"] == code
+        denied = await harness.call_tool(name, args, token=TOKEN_STATS)
+        assert denied["error"]["data"]["http_status"] == 403

@@ -275,6 +275,8 @@ export async function markChangeApplied(changeId: number): Promise<{ status: str
 export type ConfigBreakdownType = 'size' | 'geo' | 'publisher' | 'creative';
 
 export interface ConfigBreakdownItem {
+  creative_size?: string | null;
+  advertiser_name?: string | null;
   name: string;
   target_value?: string;
   spend_usd?: number;
@@ -488,3 +490,71 @@ export async function removePretargetingPublisher(
 
 // Note: Publisher changes are applied via the main apply-all endpoint
 // The publisher pending changes bar directs users to use "Push to Google"
+
+export interface CampaignGoal {
+  event_type: string;
+  target_cpa: number;
+  min_daily_conversions: number;
+}
+
+export function saveCampaignGoal(buyer: string, campaign: string, goal: CampaignGoal) {
+  return fetchApi<CampaignGoal>(`/analytics/campaigns/${encodeURIComponent(campaign)}/delivery-goal?buyer_id=${encodeURIComponent(buyer)}`, {
+    method: "PUT", body: JSON.stringify(goal),
+  });
+}
+
+export interface SpendCreative {
+  review_size_coverage: boolean;
+  campaign_id?: string | null;
+  event_type?: string | null;
+  target_cpa?: number | null;
+  min_daily_conversions?: number | null;
+  creative_id: string;
+  size: string | null;
+  format: string | null;
+  reached: number;
+  impressions: number;
+  spend_micros: number;
+  daily_spend_micros: number | null;
+  canonical_size?: string | null;
+  config_spend_micros: number;
+  creative_count: number;
+  share_pct: number | null;
+  delivery_pct: number | null;
+  avg_cpm_micros: number | null;
+  peer_count: number;
+  peer_cpm_micros: number | null;
+  days_observed: number;
+  latest_date: string;
+}
+
+export interface ConfigInvestigation {
+  reporting_days: number;
+  publisher?: { name: string; publisher_name: string | null; spend_micros: number }[];
+  buyer_id: string;
+  billing_id: string;
+  currency: string | null;
+  period: { start_date: string; end_date: string; days: number };
+  funnel: {
+    delivery_pct: number | null;
+    buyer_delivery_pct: number | null;
+    auction_win_pct: number | null;
+    delivery_gap_per_second: number;
+    delivery_gap_per_day: number;
+  } | null;
+  creatives: SpendCreative[];
+  campaign?: { spend_micros: number | null; events: number | null; event_days: number; lowest_daily_events: number | null };
+  apps?: { app_name: string; app_id: string | null; spend_micros: number; impressions: number }[];
+  qualifying_placements?: { publisher_id: string; app_id: string; country: string; source_type: string; events: number }[];
+  outcomes?: { source_type: string; event_type: string; events: number; revenue?: number | null }[];
+  warnings: string[];
+  provenance: { allocation: { allocation_status: string } };
+}
+
+export function getConfigInvestigation(buyer: string, billing: string, days: number, creative?: string) {
+  const params = new URLSearchParams({ buyer_id: buyer, days: String(days) });
+  if (creative) params.set("creative_id", creative);
+  return fetchApi<ConfigInvestigation>(
+    `/analytics/rtb-funnel/configs/${encodeURIComponent(billing)}/investigation?${params}`
+  );
+}

@@ -443,6 +443,7 @@ export default function CampaignDetailPage() {
       {/* Preview Modal */}
       {previewCreative && (
         <PreviewModal
+          days={period === "30d" ? 30 : 7}
           creative={previewCreative}
           onClose={() => setPreviewCreative(null)}
         />

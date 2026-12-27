@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useState, useEffect } from "react";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Globe, Loader2, RefreshCw, Edit2, AlertTriangle, ChevronDown, ChevronUp } from "lucide-react";
-import type { Creative, CreativeCountryBreakdown, GeoMismatchResponse } from "@/types/api";
+import type { Creative } from "@/types/api";
 import { analyzeCreativeLanguage, updateCreativeLanguage, getCreativeCountries, getCreativeGeoMismatch } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "@/contexts/i18n-context";
@@ -15,6 +16,7 @@ import { getGeoLinguisticBadgeStatus } from "@/components/preview-modal/utils";
 
 interface LanguageSectionProps {
   creative: Creative;
+  days?: number;
   targetCountryCodes?: string[];
   onLanguageUpdate?: (language: string, languageCode: string) => void;
 }
@@ -27,6 +29,7 @@ const STATUS_STYLES: Record<string, string> = {
 
 export function LanguageSection({
   creative,
+  days = 7,
   targetCountryCodes,
   onLanguageUpdate,
 }: LanguageSectionProps) {
@@ -37,44 +40,19 @@ export function LanguageSection({
     red: t.previewModal.mismatch,
   };
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [countryData, setCountryData] = useState<CreativeCountryBreakdown | null>(null);
-  const [isLoadingCountries, setIsLoadingCountries] = useState(false);
   const [showAllCountries, setShowAllCountries] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [editLanguage, setEditLanguage] = useState("");
   const [editLanguageCode, setEditLanguageCode] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [geoMismatch, setGeoMismatch] = useState<GeoMismatchResponse | null>(null);
-  const [isLoadingSignals, setIsLoadingSignals] = useState(false);
-
-  const refreshSignals = useCallback(async () => {
-    setIsLoadingCountries(true);
-    setIsLoadingSignals(true);
-
-    const [countriesResult, geoMismatchResult] = await Promise.allSettled([
-      getCreativeCountries(creative.id, 7),
-      getCreativeGeoMismatch(creative.id, 7),
-    ]);
-
-    if (countriesResult.status === "fulfilled") {
-      setCountryData(countriesResult.value);
-    } else {
-      setCountryData(null);
-    }
-
-    if (geoMismatchResult.status === "fulfilled") {
-      setGeoMismatch(geoMismatchResult.value);
-    } else {
-      setGeoMismatch(null);
-    }
-
-    setIsLoadingCountries(false);
-    setIsLoadingSignals(false);
-  }, [creative.id]);
-
-  useEffect(() => {
-    void refreshSignals();
-  }, [refreshSignals]);
+  const { data: countryData, isLoading: isLoadingCountries } = useQuery({
+    queryKey: ["creative-markets", creative.id, days],
+    queryFn: () => getCreativeCountries(creative.id, days), retry: 1,
+  });
+  const { data: geoMismatch, isLoading: isLoadingSignals, refetch: refreshSignals } = useQuery({
+    queryKey: ["creative-mismatch", creative.id, days, creative.detected_language_code],
+    queryFn: () => getCreativeGeoMismatch(creative.id, days), retry: 1,
+  });
 
   const handleRescan = async () => {
     setIsAnalyzing(true);
@@ -353,7 +331,7 @@ export function LanguageSection({
                 {statusLabels[geoMismatch.language_flag_status] || statusLabels.orange}
               </span>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
+            {geoLinguisticBadgeStatus && <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-gray-500">{t.previewModal.geoLinguisticLabel}</span>
               {geoLinguisticBadgeStatus && (
                 <span className={cn(
@@ -366,7 +344,7 @@ export function LanguageSection({
               {localizedGeoLinguisticReason && (
                 <span className="text-xs text-gray-500">{localizedGeoLinguisticReason}</span>
               )}
-            </div>
+            </div>}
           </>
         )}
       </div>

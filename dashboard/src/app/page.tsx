@@ -1473,7 +1473,7 @@ function WasteAnalysisContent() {
       )}
 
       {selectedBuyerId && deferredStartupQueriesReady && (
-        <RecommendedOptimizationsPanel key={selectedBuyerId} days={days} onConfigSelect={setExpandedConfigId} />
+        <RecommendedOptimizationsPanel key={selectedBuyerId} days={days} />
       )}
 
       {/* Pretargeting Configs Section */}
@@ -1546,7 +1546,7 @@ function WasteAnalysisContent() {
                 onClick={() => handleSort('wasted_qps')}
                 className="flex items-center gap-1 w-24 justify-end hover:text-gray-900"
               >
-                Wasted QPS
+                Gap/s
                 {sortColumn === 'wasted_qps' ? (
                   sortDirection === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />
                 ) : <ChevronsUpDown className="h-3 w-3 text-gray-400" />}
@@ -1555,7 +1555,7 @@ function WasteAnalysisContent() {
                 onClick={() => handleSort('win_rate')}
                 className="flex items-center gap-1 w-20 justify-end hover:text-gray-900"
               >
-                {t.dashboard.winRate}
+                Delivery
                 {sortColumn === 'win_rate' ? (
                   sortDirection === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />
                 ) : <ChevronsUpDown className="h-3 w-3 text-gray-400" />}
@@ -1564,7 +1564,7 @@ function WasteAnalysisContent() {
                 onClick={() => handleSort('waste_rate')}
                 className="flex items-center gap-1 w-20 justify-end hover:text-gray-900"
               >
-                {t.pretargeting.waste}
+                Gap %
                 {sortColumn === 'waste_rate' ? (
                   sortDirection === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />
                 ) : <ChevronsUpDown className="h-3 w-3 text-gray-400" />}
@@ -1575,6 +1575,7 @@ function WasteAnalysisContent() {
               <div key={config.billing_id}>
                 <PretargetingConfigCard
                   config={config}
+                  days={days}
                   isExpanded={expandedConfigId === config.billing_id}
                   onToggleExpand={() => setExpandedConfigId(
                     prev => prev === config.billing_id ? null : config.billing_id

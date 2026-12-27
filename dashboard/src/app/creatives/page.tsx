@@ -878,6 +878,7 @@ function CreativesContent() {
       {/* Preview Modal */}
       {previewCreative && (
         <PreviewModal
+          days={days}
           creative={previewCreative}
           performance={
             performanceData?.[previewCreative.id] ||
