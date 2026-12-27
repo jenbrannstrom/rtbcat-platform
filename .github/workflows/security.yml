@@ -71,7 +71,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/redaction-denylist.txt"
 
   dependency-scan:
-    name: Dependency Scan
+    name: Python Dependency Scan
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -88,8 +88,12 @@ jobs:
           pip install pip-audit
           bash scripts/audit_python_requirements.sh
 
+  node-dependency-scan:
+    name: Node Dependency Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Set up Node.js
-        if: ${{ !cancelled() }}
         uses: actions/setup-node@v4
         with:
           node-version: "24.22.1"
@@ -97,7 +101,6 @@ jobs:
           cache-dependency-path: dashboard/package-lock.json
 
       - name: Run npm audit
-        if: ${{ !cancelled() }}
         run: |
           cd dashboard
           npm ci
