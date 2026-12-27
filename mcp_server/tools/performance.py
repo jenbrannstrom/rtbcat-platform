@@ -72,3 +72,32 @@ def register_performance_tools(
             },
         )
         return withhold_unreconciled_spend(payload)
+
+    @server.tool(name="rtbcat_investigate_config", structured_output=False)
+    async def investigate_config(
+        buyer_id: str,
+        billing_id: str,
+        start_date: str,
+        end_date: str,
+        context: Context,
+        creative_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Investigate a delivery alert and find placements for high-spend creatives.
+
+        Start with the buyer, billing ID and inclusive dates (up to 90 days).
+        Review the top 50 creatives by spend and the separate config-level
+        geo, size and publisher rankings (top 25 each). Repeat with a creative
+        ID for observed apps and reported events. Never assign independent
+        config totals to a creative. Confirm KPI, budget and attribution with
+        the campaign manager before proposing a test. Read only.
+        """
+        params = {
+            "buyer_id": buyer_id, "billing_id": billing_id,
+            "start_date": start_date, "end_date": end_date,
+        }
+        if creative_id is not None:
+            params["creative_id"] = creative_id
+        payload = await runtime.request(
+            context, "GET", "/agent/v1/config-investigation", params=params
+        )
+        return withhold_unreconciled_spend(payload)

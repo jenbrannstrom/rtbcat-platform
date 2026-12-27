@@ -5,11 +5,15 @@ creative win performance, and app drill-down endpoints.
 """
 
 import logging
-from typing import Any, Optional
+from datetime import date, timedelta
+from typing import Any, Literal, Optional
+
+from pydantic import BaseModel, Field
 
 from fastapi import APIRouter, HTTPException, Query, Depends
 
-from api.dependencies import get_store, get_current_user, resolve_buyer_id
+from api.dependencies import get_store, get_current_user, resolve_buyer_id, require_buyer_access_level
+from storage.postgres_database import pg_execute
 from services.auth_service import User
 from services.rtb_bidstream_service import RtbBidstreamService
 from .common import validate_identifier_integrity, validate_billing_id_ownership
@@ -283,3 +287,61 @@ async def get_app_drilldown(
     except Exception as e:
         logger.error(f"Failed to get app drilldown: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/analytics/rtb-funnel/configs/{billing_id}/investigation")
+async def get_config_investigation(
+    billing_id: str,
+    buyer_id: str,
+    days: int = Query(7, ge=1, le=30),
+    creative_id: str | None = None,
+    store=Depends(get_store),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    from services.config_investigation_service import investigate_config
+
+    resolved = await resolve_buyer_id(buyer_id, store=store, user=user)
+    if not resolved:
+        raise HTTPException(400, "buyer_id is required.")
+    validate_identifier_integrity(buyer_id=resolved, billing_id=billing_id)
+    await validate_billing_id_ownership(billing_id, resolved)
+    end = date.today()
+    return await investigate_config(resolved, billing_id, end - timedelta(days=days - 1), end, creative_id)
+
+
+class CampaignDeliveryGoal(BaseModel):
+    event_type: Literal[
+        "install", "open", "registration", "tutorial_complete", "level_achieved",
+        "first_purchase", "first_deposit", "purchase", "subscription",
+        "add_to_cart", "checkout", "custom",
+    ]
+    target_cpa: float = Field(lt=1e12, ge=0.000001, allow_inf_nan=False)
+    min_daily_conversions: int = Field(ge=1, le=2147483647)
+
+
+@router.put("/analytics/campaigns/{campaign_id}/delivery-goal")
+async def save_campaign_delivery_goal(
+    campaign_id: str,
+    buyer_id: str,
+    goal: CampaignDeliveryGoal,
+    user: User = Depends(get_current_user),
+) -> dict:
+    """Record the manager's target without staging any pretargeting changes."""
+    await require_buyer_access_level(buyer_id, "admin", user)
+    written = await pg_execute("""
+        INSERT INTO campaign_delivery_goals
+            (buyer_id, campaign_id, event_type, target_cpa, min_daily_conversions, updated_by)
+        SELECT %s, %s, %s, %s, %s, %s
+        WHERE EXISTS (
+          SELECT 1 FROM creative_campaigns cc JOIN creatives c ON c.id = cc.creative_id
+          WHERE cc.campaign_id = %s AND c.buyer_id = %s
+        )
+        ON CONFLICT (buyer_id, campaign_id) DO UPDATE SET
+            event_type = EXCLUDED.event_type, target_cpa = EXCLUDED.target_cpa,
+            min_daily_conversions = EXCLUDED.min_daily_conversions,
+            updated_by = EXCLUDED.updated_by, updated_at = CURRENT_TIMESTAMP
+    """, (buyer_id, campaign_id, goal.event_type, goal.target_cpa,
+          goal.min_daily_conversions, user.id, campaign_id, buyer_id))
+    if not written:
+        raise HTTPException(404, "Campaign not found.")
+    return goal.model_dump()

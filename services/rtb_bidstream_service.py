@@ -831,6 +831,8 @@ class RtbBidstreamService:
         """Add language and mismatch info to creative breakdown item."""
         language_code = row.get("detected_language_code")
         language_name = row.get("detected_language")
+        item["advertiser_name"] = row.get("advertiser_name")
+        item["creative_size"] = row.get("creative_size")
         item["creative_language"] = language_name or language_code
         item["creative_language_code"] = language_code
 

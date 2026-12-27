@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from mcp.server import MCPServer
+from mcp.shared.exceptions import MCPError
 
 from . import __version__
 from .client import AgentAPIClient
@@ -26,6 +27,26 @@ from .tools.common import ToolRuntime
 
 ASGIReceive = Callable[[], Awaitable[dict[str, Any]]]
 ASGISend = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+class ScopedMCPServer(MCPServer):
+    """Reject unsupported filters before the SDK can silently drop them."""
+
+    async def list_tools(self):
+        tools = await super().list_tools()
+        for tool in tools:
+            tool.input_schema["additionalProperties"] = False
+        return tools
+
+    async def call_tool(self, name, arguments, context=None):
+        tools = await self.list_tools()
+        schema = next((tool.input_schema for tool in tools if tool.name == name), None)
+        if schema and arguments.keys() - schema.get("properties", {}).keys():
+            raise MCPError(
+                code=-32602,
+                message="Unsupported tool argument. Check tools/list for supported filters.",
+            )
+        return await super().call_tool(name, arguments, context)
 
 
 class MCPApplication:
@@ -107,7 +128,7 @@ def create_app(
         finally:
             await api_client.close()
 
-    server = MCPServer(
+    server = ScopedMCPServer(
         name="rtbcat-readonly",
         title="RTBcat Read-Only MCP",
         description="Buyer-scoped evidence from the RTBcat Agent API.",

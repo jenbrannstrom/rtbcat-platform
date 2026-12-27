@@ -1574,7 +1574,7 @@ class PostgresStore:
                 MAX(metric_date) as latest_date
             FROM pretarg_creative_daily
             WHERE creative_id = %s
-              AND metric_date >= CURRENT_DATE - %s * INTERVAL '1 day'
+              AND metric_date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE
               {buyer_clause}
             """,
             tuple(params),

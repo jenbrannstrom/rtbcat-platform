@@ -130,7 +130,7 @@ class CreativePerformanceRepository:
                 MAX(metric_date) AS latest_date
             FROM config_creative_daily
             WHERE creative_id = ANY(%s)
-              AND metric_date >= CURRENT_DATE - make_interval(days => %s)
+              AND metric_date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE
               {buyer_clause}
             GROUP BY creative_id
             """,
@@ -195,7 +195,7 @@ class CreativePerformanceRepository:
                 MAX(metric_date) AS latest_date
             FROM rtb_daily
             WHERE creative_id = ANY(%s)
-              AND metric_date >= CURRENT_DATE - make_interval(days => %s)
+              AND metric_date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE
               {buyer_clause}
             GROUP BY creative_id
             """,
@@ -241,7 +241,7 @@ class CreativePerformanceRepository:
             WHERE creative_id = %s
               AND geography IS NOT NULL
               AND geography != ''
-              AND metric_date >= CURRENT_DATE - make_interval(days => %s)
+              AND metric_date BETWEEN CURRENT_DATE - (%s::int - 1) AND CURRENT_DATE
             GROUP BY geography
             ORDER BY spend_micros DESC
             """,

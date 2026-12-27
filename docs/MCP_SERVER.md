@@ -15,6 +15,7 @@ credential store, or credential-minting capability.
 | `rtbcat_get_creative_asset` | Returns buyer-checked thumbnail, video, HTML, and native asset reference URLs only; it never fetches asset bytes. |
 | `rtbcat_get_daily_spend` | Returns canonical buyer-grain daily spend for an inclusive window of at most 90 days, including explicit missing-date evidence. |
 | `rtbcat_get_creative_performance` | Returns precomputed evidence for 1–100 creatives over an inclusive window of at most 90 days. |
+| `rtbcat_investigate_config` | Investigates a billing configuration for up to 90 days. Requires both `agent:stats:read` and `agent:creative-performance:read`. |
 | `rtbcat_check_data_quality` | Compares canonical buyer spend with creative allocation for one buyer over an inclusive window of at most 90 days. |
 | `rtbcat_lookup_publisher` | Looks up live app/site ownership, declared managers, seller accounts and Google Marketplace contacts. Requires the separate `agent:publishers:read` scope. Source failures return explicit partial results. |
 
@@ -34,6 +35,15 @@ Clicks are never available in creative evidence:
 `rtbcat_get_creative_performance` always returns `clicks_available: false` and
 `total_clicks: null`. Canonical daily-spend rows can contain buyer-grain clicks
 from `rtb_buyer_spend_daily`; they are not creative-level clicks.
+
+## Investigating a delivery alert
+
+1. Call `rtbcat_investigate_config` with `buyer_id`, `billing_id`, `start_date` and `end_date`. Use the inclusive dates from the dashboard. The tool returns up to 50 creatives ranked by spend, plus separate lists of up to 25 sizes, countries and publishers. The account benchmark weights delivery by reached queries. Only actual bid requests measure endpoint traffic.
+2. Repeat with `creative_id` to inspect one creative, including IDs outside the top 50. Check observed apps, conversion events, the campaign goal and reporting coverage. The app and placement lists are limited to 25 rows per section. Geo and publisher traffic totals are buyer-wide context. Never infer a creative’s publisher from a separate config total.
+3. Protect the campaign’s daily volume floor when evaluating cost per qualifying event. Attribution can include estimated matches. Treat spend as a signal of intent when outcomes are missing. Unreconciled spend amounts, CPM and shares are withheld. An empty result means no observations in that scope.
+4. Draft a manager email with the hypothesis, proposed test, protected inventory and stop conditions. Ask for missing conversion evidence, target CPA, volume floor and budget. Obtain explicit approval for every targeting or QPS change. The tool can neither send email nor modify traffic.
+
+The API route is `GET /agent/v1/config-investigation`. Unsupported MCP arguments fail with JSON-RPC error `-32602`. Apply database migration 078 before deploying the API. Campaign goals are buyer-specific and editable by seat admins in the configuration’s creative review.
 
 ## Authentication and revocation
 

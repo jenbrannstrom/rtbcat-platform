@@ -7,7 +7,7 @@ import {
   getConfigBreakdown,
   getConfigCreatives,
   getCreative,
-  getBatchPerformance,
+  getConfigInvestigation,
   getPretargetingConfigDetail,
   createPendingChange,
   cancelPendingChange,
@@ -36,13 +36,15 @@ import { useAccount } from '@/contexts/account-context';
 import { useTranslation } from '@/contexts/i18n-context';
 import { asNumber } from '@/lib/utils';
 import type { Translations } from '@/lib/i18n/types';
+import { SpendReview, money } from './spend-review';
 import { PreviewModal } from '@/components/preview-modal';
-import type { Creative, CreativePerformanceSummary, PerformancePeriod } from '@/types/api';
+import type { Creative, CreativePerformanceSummary } from '@/types/api';
 
 interface ConfigBreakdownPanelProps {
   billing_id: string;
   days: number;
   isExpanded: boolean;
+  reviewOnly?: boolean;
   onApiLatencyMeasured?: (apiPath: string, latencyMs: number) => void;
 }
 
@@ -66,14 +68,6 @@ function formatQps(qps: number): string {
   if (qps >= 10) return qps.toFixed(1);
   if (qps >= 1) return qps.toFixed(1);
   return qps.toFixed(2);
-}
-
-function formatMoney(amount: number): string {
-  if (!amount || amount <= 0) return "$0";
-  if (amount >= 1_000_000) return `$${(amount / 1_000_000).toFixed(1)}M`;
-  if (amount >= 1_000) return `$${(amount / 1_000).toFixed(1)}K`;
-  if (amount >= 100) return `$${amount.toFixed(0)}`;
-  return `$${amount.toFixed(2)}`;
 }
 
 function describePendingChange(change: PendingChange, publisherMode: string, t: Translations): string {
@@ -129,11 +123,13 @@ export function ConfigBreakdownPanel({
   billing_id,
   days,
   isExpanded,
+  reviewOnly = false,
   onApiLatencyMeasured,
 }: ConfigBreakdownPanelProps) {
   const { t, language } = useTranslation();
+  const [reviewing, setReviewing] = useState(reviewOnly);
   const [activeTab, setActiveTab] = useState<ConfigBreakdownType>('creative');
-  const [sortKey, setSortKey] = useState<ConfigBreakdownSortBy>('reached');
+  const [sortKey, setSortKey] = useState<ConfigBreakdownSortBy>('spend');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [selectedApp, setSelectedApp] = useState<string | null>(null);
   const { selectedBuyerId } = useAccount();
@@ -233,15 +229,14 @@ export function ConfigBreakdownPanel({
     staleTime: 30000,
   });
 
-  const performancePeriod: PerformancePeriod = days >= 30 ? '30d' : days >= 14 ? '14d' : '7d';
-  const { data: previewPerformanceResponse } = useQuery({
-    queryKey: ['preview-performance', selectedCreative?.id, performancePeriod],
-    queryFn: () => {
-      if (!selectedCreative) return null;
-      return getBatchPerformance([selectedCreative.id], performancePeriod);
-    },
-    enabled: !!selectedCreative,
-    staleTime: 60000,
+  const effectiveDays = data?.effective_days ?? days;
+  const configName = configDetail?.user_name || configDetail?.display_name || billing_id;
+  const investigation = useQuery({
+    queryKey: ['config-investigation', selectedBuyerId, billing_id, effectiveDays],
+    queryFn: () => getConfigInvestigation(selectedBuyerId!, billing_id, effectiveDays),
+    enabled: isExpanded && !!selectedBuyerId && !!data,
+    staleTime: 60_000,
+    retry: 1,
   });
 
   const createChangeMutation = useMutation({
@@ -302,7 +297,7 @@ export function ConfigBreakdownPanel({
     setFullCreative(null);
     setCreativeLoadError(null);
     setExpandedCountries(new Set());
-    setSortKey(activeTab === 'creative' ? 'reached' : 'wasted_qps');
+    setSortKey(activeTab === 'creative' || reviewing ? 'spend' : 'wasted_qps');
     setSortDir('desc');
     setShowLowVolumeSizes(false);
     setSelectedSizes(new Set());
@@ -314,7 +309,7 @@ export function ConfigBreakdownPanel({
     setPublisherFilter('');
     setGeoFilter('');
     setShowBlockSuggestions(false);
-  }, [activeTab, billing_id]);
+  }, [activeTab, billing_id, days, selectedBuyerId, reviewing]);
 
   useEffect(() => {
     if (activeTab !== 'size') {
@@ -363,15 +358,17 @@ export function ConfigBreakdownPanel({
       setCreativeLoadError(null);
       return;
     }
+    let cancelled = false;
     setIsLoadingCreative(true);
     setCreativeLoadError(null);
     getCreative(selectedCreative.id)
-      .then((creative) => setFullCreative(creative))
+      .then((creative) => { if (!cancelled) setFullCreative(creative); })
       .catch((error: Error) => {
         setFullCreative(null);
         setCreativeLoadError(error?.message || 'Failed to load creative preview.');
       })
-      .finally(() => setIsLoadingCreative(false));
+      .finally(() => { if (!cancelled) setIsLoadingCreative(false); });
+    return () => { cancelled = true; };
   }, [selectedCreative]);
 
   const buildPreviewPerformanceFromBreakdown = (item: ConfigBreakdownItem): CreativePerformanceSummary => {
@@ -390,7 +387,7 @@ export function ConfigBreakdownPanel({
       avg_cpm_micros: avgCpmMicros,
       avg_cpc_micros: null,
       ctr_percent: null,
-      days_with_data: days,
+      days_with_data: effectiveDays,
       has_data: hasData,
       metric_source: 'pretarg_creative_daily',
       clicks_available: false,
@@ -914,7 +911,7 @@ export function ConfigBreakdownPanel({
       runMeasuredQuery('/settings/pretargeting/history', () =>
         getPretargetingHistory({ billing_id, days: 30 })
       ),
-    enabled: isExpanded && activeTab === 'publisher',
+    enabled: isExpanded && !reviewing && activeTab === 'publisher',
     staleTime: 30_000,
   });
 
@@ -924,7 +921,7 @@ export function ConfigBreakdownPanel({
       runMeasuredQuery('/settings/pretargeting/snapshots', () =>
         getSnapshots({ billing_id })
       ),
-    enabled: isExpanded && activeTab === 'publisher' && showPublisherHistory,
+    enabled: isExpanded && !reviewing && activeTab === 'publisher' && showPublisherHistory,
     staleTime: 30_000,
   });
 
@@ -1029,8 +1026,11 @@ export function ConfigBreakdownPanel({
 
   return (
     <div className="border-t bg-gray-50/50 px-4 py-2">
+        {investigation.data && <SpendReview data={investigation.data} name={configName}
+          onSelect={(row) => setSelectedCreative({ id: row.creative_id })} />}
+        {investigation.isError && <p className="mb-2 text-xs text-amber-800">Spend comparison unavailable. Showing the configuration breakdown.</p>}
         {/* Tabs */}
-        <div className="flex gap-1 mb-2">
+        <div className="flex flex-wrap gap-1 mb-2">
           {TABS.map((tab) => (
             <button
               key={tab}
@@ -1047,6 +1047,7 @@ export function ConfigBreakdownPanel({
           ))}
         </div>
 
+        {reviewing && <p className="mb-3 text-xs text-gray-600">Read-only review · All targeting and QPS changes require campaign-manager approval.</p>}
         {/* Content */}
         {isLoading && (
           <div className="flex items-center justify-center py-8 text-gray-400">
@@ -1120,7 +1121,29 @@ export function ConfigBreakdownPanel({
           </div>
         )}
 
-        {!isLoading && !error && sortedBreakdown.length > 0 && (
+        {!isLoading && !error && sortedBreakdown.length > 0 && reviewing && activeTab !== 'creative' && (
+          <div className="overflow-x-auto rounded-lg border bg-white">
+            {data?.fallback_applied && <p className="p-2 text-xs text-amber-800">No rows for {days} days. Showing {effectiveDays} days.</p>}
+            <table className="w-full text-right text-sm tabular-nums">
+              <thead className="bg-gray-50 text-xs text-gray-600">
+                <tr>{(['name', 'spend', 'reached', 'impressions', 'win_rate'] as const).map((key, i) =>
+                  <th key={key} className="p-3 first:text-left"><button className="inline-flex gap-1" onClick={() => handleSort(key)}>
+                    {['Name', 'Spend', 'Reached', 'Impressions', 'Delivery'][i]} {renderSortIcon(key)}
+                  </button></th>)}</tr>
+              </thead>
+              <tbody>{sortedBreakdown.map((r, i) => <tr key={i} className="border-t">
+                <td className="p-3 text-left">{r.name} {r.target_value !== r.name && r.target_value}
+                  {r.data_scope === 'buyer_fallback' && <span className="block text-xs text-amber-800">Buyer-wide fallback</span>}</td>
+                <td className="p-3">{money(r.spend_usd == null ? null : r.spend_usd * 1e6, investigation.data?.currency)}</td>
+                <td className="p-3">{formatNumber(asNumber(r.reached))}</td>
+                <td className="p-3">{formatNumber(asNumber(r.impressions))}</td>
+                <td className="p-3">{r.reached ? asNumber(r.win_rate).toFixed(1) + '%' : '—'}</td>
+              </tr>)}</tbody>
+            </table>
+            {hasNextPage && <button className="p-3 text-sm text-blue-700" disabled={isFetchingNextPage} onClick={() => fetchNextPage()}>Load more</button>}
+          </div>
+        )}
+        {!isLoading && !error && sortedBreakdown.length > 0 && (!reviewing || activeTab === 'creative') && (
           <>
             <div className="mb-3 flex items-center gap-2">
               <span className="rounded-sm bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-600">
@@ -1532,7 +1555,8 @@ export function ConfigBreakdownPanel({
                 </button>
               </div>
             )}
-            <div className="bg-white rounded-lg border overflow-hidden">
+            <div className="bg-white rounded-lg border overflow-x-auto">
+            <div className="min-w-[780px]">
             {/* Table header */}
             <div
               className={cn(
@@ -1611,7 +1635,7 @@ export function ConfigBreakdownPanel({
                   sortKey === "wasted_qps" && "text-gray-700"
                 )}
               >
-                Wasted QPS
+                Delivery gap/s
                 {renderSortIcon("wasted_qps")}
               </button>
               <button
@@ -1633,7 +1657,7 @@ export function ConfigBreakdownPanel({
                   sortKey === "win_rate" && "text-gray-700"
                 )}
               >
-                {t.dashboard.winRate}
+                Delivery
                 {renderSortIcon("win_rate")}
               </button>
               {activeTab === "creative" && (
@@ -1659,7 +1683,7 @@ export function ConfigBreakdownPanel({
 	                const isClickable = false;
 		                const winRate = asNumber(item.win_rate);
 	                const winRateClass =
-	                  winRate < 51 ? 'text-red-600' : winRate < 75 ? 'text-orange-600' : 'text-green-600';
+	                  'text-gray-800';
 	                const nameColSpan = 'col-span-4';
 	                const pendingAdd = activeTab === 'size' ? findPendingChange('add_size', item.name) : undefined;
 	                const pendingRemove = activeTab === 'size' ? findPendingChange('remove_size', item.name) : undefined;
@@ -1744,7 +1768,12 @@ export function ConfigBreakdownPanel({
 	                            <div className="truncate text-[10px] font-mono text-gray-500">{item.target_value}</div>
 	                          </div>
 	                        ) : (
-	                          <span className="truncate">{item.name}</span>
+	                          activeTab === 'creative' ? (
+                                <span className="truncate text-blue-700">
+                                  {item.advertiser_name || item.creative_size || "Creative"}
+                                  <span className="block font-mono text-[11px] text-gray-500">{item.name.slice(0, 8)}…{item.name.slice(-6)}</span>
+                                </span>
+                              ) : <span className="truncate">{item.name}</span>
 	                        )}
                         {activeTab === 'size' && (
                           <button
@@ -1780,7 +1809,8 @@ export function ConfigBreakdownPanel({
                         )}
                       </div>
                       <div className="col-span-2 text-right text-gray-600 font-mono text-xs">
-	                        {formatMoney(asNumber(item.spend_usd))}
+	                        {money(asNumber(item.spend_usd) * 1e6, investigation.data?.currency)}
+                            {investigation.data?.reporting_days ? <span className="block text-[10px] text-gray-500">{money(asNumber(item.spend_usd) * 1e6 / investigation.data.reporting_days, investigation.data.currency)}/day</span> : null}
 	                      </div>
 	                      <div className="col-span-2 text-right text-gray-600 font-mono text-xs">
 	                        {formatNumber(asNumber(item.reached))}
@@ -1974,6 +2004,7 @@ export function ConfigBreakdownPanel({
                   )}
                 </div>
               )}
+            </div>
             </div>
           </div>
           {hasNextPage && (
@@ -2364,13 +2395,22 @@ export function ConfigBreakdownPanel({
             </div>
           </div>
         )}
-        {fullCreative && selectedCreative && (
+        {fullCreative && selectedCreative && fullCreative.id === selectedCreative.id && (
           <PreviewModal
             creative={fullCreative}
-            performance={
-              previewPerformanceResponse?.performance?.[selectedCreative.id] ||
-              selectedCreative.performance
-            }
+            performance={selectedCreative.performance}
+            days={effectiveDays}
+            config={selectedBuyerId ? {
+              buyerId: selectedBuyerId, billingId: billing_id, name: configName,
+              onReview: (tab) => {
+                setSelectedCreative(null);
+                setFullCreative(null);
+                setReviewing(true);
+                setActiveTab(tab);
+                setSortKey('spend');
+                setSortDir('desc');
+              },
+            } : undefined}
             targetCountryCodes={configDetail?.effective_geo_country_codes || []}
             onClose={() => {
               setSelectedCreative(null);
