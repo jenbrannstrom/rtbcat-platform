@@ -1,5 +1,6 @@
 "use client";
 
+import { BuyerAnalysis } from "@/components/rtb/buyer-analysis";
 import Link from "next/link";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -188,7 +189,7 @@ export default function AttributionReadinessPage() {
         <div>
           <h1 className="text-xl font-bold text-gray-900">{t.navigation.attributionReadiness}</h1>
           <p className="text-sm text-gray-600">
-            Seat-level AppsFlyer readiness for exact attribution joins (`No AF`, `AF no clickid`, `AF exact-ready`).
+            Conversion coverage and buying efficiency for the last 30 completed UTC days.
           </p>
         </div>
         <Link
@@ -200,6 +201,12 @@ export default function AttributionReadinessPage() {
         </Link>
       </div>
 
+      {rows.map(row => (
+        <BuyerAnalysis key={row.buyer_id} buyerId={row.buyer_id} name={row.seat_name} />
+      ))}
+
+      <h2 className="text-base font-semibold">AppsFlyer tracking links</h2>
+      <p className="text-sm text-gray-600">A link can support attribution. Only recorded events confirm that the feed is active.</p>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         <div className="rounded-lg border border-gray-200 bg-white p-3">
           <div className="text-xs uppercase tracking-wide text-gray-500">No AF</div>

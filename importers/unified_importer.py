@@ -16,6 +16,7 @@ import uuid
 import logging
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 from dataclasses import dataclass, field
+from decimal import Decimal, ROUND_HALF_UP
 
 import psycopg
 from psycopg import sql
@@ -222,6 +223,16 @@ def get_optional_float(row: Dict, mapping: MappingResult, db_field: str) -> Opti
     if not mapping.has_field(db_field):
         return None
     return parse_float(get_value(row, mapping, db_field, ""), default=None)
+
+
+def spend_in_micros(row: Dict, mapping: MappingResult) -> Optional[int]:
+    """Units come from the CSV header, never the magnitude of a transaction."""
+    value = get_optional_float(row, mapping, "spend")
+    if value is None:
+        return None
+    column = (mapping.get_csv_column("spend") or "").lower()
+    factor = 1 if "micro" in column else 1_000_000
+    return int((Decimal(str(value)) * factor).to_integral_value(rounding=ROUND_HALF_UP))
 
 
 def enforce_import_buyer_scope(
@@ -756,11 +767,7 @@ def import_to_rtb_daily(
                     )
 
                     # Parse spend (convert to micros)
-                    spend = get_optional_float(row, mapping, "spend")
-                    if spend is None:
-                        row_data["spend_micros"] = None
-                    else:
-                        row_data["spend_micros"] = int(spend * 1_000_000) if spend < 1000 else int(spend)
+                    row_data["spend_micros"] = spend_in_micros(row, mapping)
 
                     # Compute hash
                     row_hash = _traffic_row_hash(row_data, hash_keys)
@@ -1419,10 +1426,7 @@ def import_to_web_domain_daily(
                     }
 
                     # Parse spend (convert to micros)
-                    spend = parse_float(get_value(row, mapping, "spend", "0"))
-                    row_data["spend_micros"] = (
-                        int(spend * 1_000_000) if spend < 1000 else int(spend)
-                    )
+                    row_data["spend_micros"] = spend_in_micros(row, mapping) or 0
 
                     # Inventory type: explicit or derived
                     explicit_inv = get_value(row, mapping, "inventory_type", "")

@@ -5,7 +5,7 @@ buyer-scoped `/agent/v1` API. It forwards the caller's own bearer credential on
 every tool call. The MCP process has no database connection, service secret,
 credential store, or credential-minting capability.
 
-## Tools
+## Core tools
 
 | Tool | Description and limits |
 |---|---|
@@ -35,6 +35,25 @@ Clicks are never available in creative evidence:
 `rtbcat_get_creative_performance` always returns `clicks_available: false` and
 `total_clicks: null`. Canonical daily-spend rows can contain buyer-grain clicks
 from `rtb_buyer_spend_daily`; they are not creative-level clicks.
+
+## Buying efficiency and conversion coverage
+
+The 22 analysis tools below require both `agent:stats:read` and `agent:creative-performance:read`. They use the same buyer and current seat checks as the core tools. Each name below has the `rtbcat_` prefix. Start with `rtbcat_generate_optimization_plan` and a `buyer_id`. Omit both dates for the last 30 completed UTC days, or supply `start_date` and `end_date` for 1–90 inclusive days. The dashboard exposes the review under Creatives → Attribution readiness.
+
+- **Coverage.** `get_conversion_tracking_status` accepts an optional buyer ID. Omit it to inspect up to 50 granted seats. It separates receipt attempts, rejected records, stored events, exact and fallback attribution, daily aggregates and the latest stored event. `get_data_coverage` and `identify_missing_data` add reconciliation, report gaps, click counts and app coverage. No recorded activity cannot distinguish absent tracking from requests that failed upstream.
+- **Discovery.** `list_campaigns`, `get_campaign_goals` and `list_pretargeting_configs` return IDs and delivery evidence. Campaign and configuration listings page by 100 with `offset`. Current creative membership determines campaign attribution. Set each campaign's qualifying event, target CPA and daily floor in the dashboard.
+- **Investigation.** `find_wasted_qps`, `compare_placement_efficiency` and `find_high_value_inventory` take `dimension` equal to `geo` or `publisher` and page by 50. `find_delivery_bottlenecks`, `find_underperforming_creatives` and `detect_anomalies` separate bidding, delivery, format and prior-period signals. Compare each dimension independently. Summing geography and publisher figures double counts traffic.
+- **Simulation.** Use an observed `segment` ID and `percent` with `estimate_volume_at_risk` or `simulate_qps_reduction`. Add a distinct `destination` for `simulate_inventory_reallocation`. Reallocation moves the same request volume and frees zero QPS. `retain_pct` defaults to 99 for spend and impressions. Campaign floors are assessed on the weakest modeled day. Missing days or unmapped events leave protection unverified. `simulate_creative_size_expansion` compares the original with a configuration benchmark using `billing_id`, `creative_id` and `target_size`. All simulations assume stable historical rates. Check actual supply, budget and eligibility with the manager.
+- **Decision.** `generate_optimization_plan` and `prepare_manager_approval` produce prioritized checks, protected inventory and an unsent email. Obtain manager approval for every targeting or QPS change. These tools have no send, approve or apply operation.
+- **Follow-up.** `list_approved_changes` distinguishes queued QPS proposals from confirmed applications. Pass an applied `proposal_id` to `measure_change_impact`, `detect_performance_regression` or `recommend_rollback`. These take `days_each_side` from 1 to 45 and exclude the application date. The regression flag compares impression retention with `retain_pct`. Review the affected configuration's spend and matched outcomes alongside campaign-wide volume floors. Concurrent changes and attribution delays can explain differences.
+
+Spend is reported in micros. Creative allocations must reconcile to canonical buyer spend within 1% each day. Placement spend also requires reconciliation of that dimension. Treat spend as evidence of buying intent when outcomes are missing. A high request share relative to impression share is a reason to investigate. Average QPS is computed from bid requests over the entire window. Reached queries measure another stage.
+
+Qualified events require a matching campaign goal, an exact click-ID match, last-click or view-through attribution, and clean or unknown fraud status. Confirm the treatment of unknown fraud status with the manager. CPA uses reconciled spend per qualified event. ROAS requires every qualified purchase, first purchase or subscription to have a value in the seat currency. Confirm attribution maturity before interpreting these observed metrics.
+
+The adapter calls `POST /agent/v1/optimization/{operation}` or `GET /agent/v1/conversion-coverage`. The API audits the read and returns aggregates without event payloads. Migration 078 is required. The CSV unit and app grouping corrections apply to future imports and refreshes. Reprocess affected historical reports from source before trusting corrected historical allocations.
+
+See the [fresh-agent acceptance test](MCP_AGENT_ACCEPTANCE.md) for the exact prompt, synthetic scenario, example email and reproducible integration check.
 
 ## Investigating a delivery alert
 

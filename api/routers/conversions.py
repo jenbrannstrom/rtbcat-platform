@@ -28,6 +28,8 @@ from api.dependencies import (
 )
 from api.request_trust import get_client_ip
 from services.auth_service import User
+from services.optimization_models import Review
+from services.agent_optimization import review
 from services.conversion_attribution_service import ConversionAttributionService
 from services.conversion_ingestion_service import ConversionIngestionService
 from services.conversion_normalizers import (
@@ -1573,3 +1575,15 @@ async def get_conversion_readiness(
         freshness_hours=freshness_hours,
     )
     return ConversionReadinessResponse(**payload)
+
+
+@router.post("/optimization/{operation}")
+async def dashboard_optimization(
+    operation: str,
+    payload: Review,
+    store=Depends(get_store),
+    user: User = Depends(get_current_user),
+) -> dict:
+    """Read-only analysis using the same evidence as the agent tools."""
+    await resolve_buyer_id(payload.buyer_id, store=store, user=user)
+    return await review(operation, payload)

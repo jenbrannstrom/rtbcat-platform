@@ -183,10 +183,17 @@ async def test_tool_descriptions_publish_all_limits() -> None:
     async with MCPHarness() as harness:
         tools = await harness.app.mcp_server.list_tools()
 
-    assert len(tools) == 9
+    from services.agent_optimization import OPERATIONS
+    added = {"rtbcat_" + operation for operation in OPERATIONS}
+    assert added <= {tool.name for tool in tools}
+    assert len(tools) == 9 + len(added)
     for tool in tools:
         description = " ".join((tool.description or "").lower().split())
         assert tool.input_schema["additionalProperties"] is False
+        if tool.name in added:
+            assert "read only" in description
+            assert "90 days" in description or "45 completed days" in description
+            continue
         if tool.name == "rtbcat_investigate_config":
             assert "90 days" in description and "top 50" in description
             assert "campaign manager" in description

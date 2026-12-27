@@ -27,6 +27,9 @@ from services.agent_token_service import (
     AgentAuthContext,
 )
 from services.auth_service import AuthService
+from services.optimization_models import Review
+from services.agent_optimization import review
+from services.agent_coverage import conversion_coverage
 
 router = APIRouter(prefix="/agent/v1", tags=["Agent API"])
 
@@ -299,3 +302,79 @@ async def get_agent_config_investigation(
         details=f"buyer_id={resolved}; window={start_date}..{end_date}",
     )
     return payload
+
+
+@router.post("/optimization/{operation}")
+async def agent_optimization(
+    operation: str,
+    payload: Review,
+    request: Request,
+    store=Depends(get_store),
+    context: AgentAuthContext = Depends(require_agent_creative_performance_context),
+    auth_service: AuthService = Depends(get_auth_service),
+) -> dict:
+    """Compute an analysis. There is no apply, send or approve operation."""
+    from services.agent_token_service import AGENT_STATS_READ_SCOPE
+
+    if AGENT_STATS_READ_SCOPE not in context.token.scopes:
+        raise HTTPException(403, "Agent token also requires agent:stats:read.")
+    _enforce_token_buyer(context, payload.buyer_id)
+    await resolve_buyer_id(payload.buyer_id, store=store, user=context.user)
+    result = await review(operation, payload)
+    await _audit_creative_read(
+        request=request,
+        context=context,
+        auth_service=auth_service,
+        action="agent_optimization_read",
+        resource_id=payload.buyer_id,
+        details=f"operation={operation}; window={payload.start_date}..{payload.end_date}",
+    )
+    return result
+
+
+@router.get("/conversion-coverage")
+async def granted_conversion_coverage(
+    request: Request,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    context: AgentAuthContext = Depends(require_agent_creative_performance_context),
+    auth_service: AuthService = Depends(get_auth_service),
+) -> dict:
+    """Seat list is derived from current grants, never supplied by the client."""
+    from api.routers.agent import _token_buyer_scope
+    from services.agent_stats_service import AgentStatsService
+    from services.agent_token_service import AGENT_STATS_READ_SCOPE
+    from pydantic import ValidationError
+
+    if AGENT_STATS_READ_SCOPE not in context.token.scopes:
+        raise HTTPException(403, "Agent token also requires agent:stats:read.")
+    scope = _token_buyer_scope(context.token)
+    if context.user.role != "sudo":
+        granted = set(await auth_service.get_user_buyer_seat_ids(context.user.id))
+        scope = sorted(granted if scope is None else granted.intersection(scope))
+    if scope is None:
+        active = await AgentStatsService().list_buyers(
+            buyer_ids=None, scope_source="sudo_unscoped_token"
+        )
+        scope = [s["buyer_id"] for s in active["buyers"]]
+    if len(scope) > 50:
+        raise HTTPException(400, "More than 50 buyers. Request one buyer at a time.")
+    try:
+        period = Review(buyer_id="coverage", start_date=start_date, end_date=end_date)
+    except ValidationError as exc:
+        raise HTTPException(400, "Supply both inclusive dates, 1 to 90 days.") from exc
+    rows = await conversion_coverage(scope, period.start_date, period.end_date)
+    await _audit_creative_read(
+        request=request,
+        context=context,
+        auth_service=auth_service,
+        action="agent_conversion_coverage",
+        resource_id="granted",
+        details=f"count={len(rows)}; window={period.start_date}..{period.end_date}",
+    )
+    return {
+        "seats": rows,
+        "start_date": period.start_date,
+        "end_date": period.end_date,
+        "note": "No recorded activity does not establish whether upstream tracking is configured.",
+    }

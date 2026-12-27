@@ -163,3 +163,100 @@ export async function getConversionAttributionSummary(params?: {
     `/conversions/attribution/summary${query ? `?${query}` : ""}`,
   );
 }
+
+interface EventSource {
+  source_type: string;
+  attempts: number | null;
+  accepted: number | null;
+  rejected: number | null;
+  duplicates: number | null;
+  failures: number | null;
+  exact_matches: number | null;
+  fallback_matches: number | null;
+  event_types: { event_type: string; events: number; valued: number }[] | null;
+}
+
+export interface BuyerCoverage {
+  buyer_id: string;
+  start_date: string;
+  end_date: string;
+  currency: string | null;
+  spend: {
+    days_reported: number;
+    app_days: number;
+    reliable_allocation: boolean;
+    canonical_spend_micros: number | null;
+    mismatched_dates: string[];
+  };
+  traffic: { imp_per_million: number | null; spend_per_million: number | null };
+  tracking: {
+    display_name: string;
+    last_stored_event: string | null;
+    events: number;
+    status: string;
+    goals: number;
+    sources: EventSource[];
+  };
+  missing_data: string[];
+}
+
+export interface BuyerPlan extends BuyerCoverage {
+  draft: { subject: string; body: string };
+  campaigns: {
+    campaign_id: string;
+    name: string;
+    event_type: string | null;
+    qualified: number | null;
+    target_cpa: string | null;
+    observed_cpa: number | null;
+    min_daily_conversions: number | null;
+    daily_floor_met: boolean | null;
+    roas: number | null;
+  }[];
+}
+
+export interface SegmentReport {
+  matches: number;
+  placements: {
+    segment: string;
+    label: string | null;
+    avg_qps: number;
+    spend_micros: number | null;
+    request_share_pct: number | null;
+    impression_share_pct: number | null;
+    imp_per_million: number | null;
+    spend_per_million: number | null;
+    observed_qualified?: number | null;
+    days_observed: number;
+  }[];
+}
+
+export interface TrafficScenario {
+  simulation: {
+    moved_qps: number;
+    freed_qps: number;
+    impressions_at_risk: number;
+    net_impressions: number;
+    spend_at_risk_micros: number | null;
+    net_spend_micros: number | null;
+    proxy_floors_met: boolean | null;
+    projected_floors_met?: boolean | null;
+    max_reduction_qps_at_both_floors: number | null;
+    max_qps_with_modeled_campaign_floors?: number | null;
+    campaign_scenarios?: {
+      campaign_id: string;
+      net_qualified_events: number;
+      projected_minimum: number;
+      min_daily_conversions: number;
+      projected_floor_met: boolean | null;
+    }[];
+    assumptions: string;
+  };
+}
+
+export function buyerAnalysis<T>(operation: string, buyerId: string, filters: Record<string, string | number> = {}) {
+  return fetchApi<T>(`/conversions/optimization/${operation}`, {
+    method: "POST",
+    body: JSON.stringify({ ...filters, buyer_id: buyerId }),
+  });
+}

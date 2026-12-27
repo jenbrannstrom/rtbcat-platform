@@ -23,6 +23,7 @@ from .tools import (
     register_publisher_tools,
 )
 from .tools.common import ToolRuntime
+from .tools.optimization import register_optimization_tools
 
 
 ASGIReceive = Callable[[], Awaitable[dict[str, Any]]]
@@ -139,6 +140,7 @@ def create_app(
     register_creative_tools(server, runtime)
     register_asset_tools(server, runtime)
     register_performance_tools(server, runtime)
+    register_optimization_tools(server, runtime)
     register_quality_tools(server, runtime)
     register_publisher_tools(server, runtime)
 

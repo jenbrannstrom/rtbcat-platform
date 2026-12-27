@@ -164,6 +164,9 @@ class AgentDataQualityService:
         allocated_total = sum(day["allocated_spend_micros"] for day in days)
         difference = allocated_total - canonical_total
         status = self._status(canonical_total, allocated_total, tolerance_pct)
+        # Equal and opposite errors on different days must not release allocated costs.
+        if any(day["day_status"] == "non_reconciling" for day in days):
+            status = "non_reconciling"
         difference_pct = (
             round(difference / canonical_total * 100, 4) if canonical_total else None
         )

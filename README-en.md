@@ -68,7 +68,7 @@ That logic is described in [docs/OPTIMIZATION_LOGIC.md](docs/OPTIMIZATION_LOGIC.
 - click-macro audit and AppsFlyer readiness diagnostics
 
 ### Agent access and publisher research
-+- Standard read-only MCP server with nine tools and revocable, buyer-scoped tokens
++- Standard read-only MCP server with 31 tools and revocable, buyer-scoped tokens
 +- Grok Bot integration through a private connector; [setup and rotation](docs/GROK_BOT.md)
 +- Live publisher ownership, declared managers, seller accounts and contact evidence
 +- Publisher CSV enrichment with source URLs, timestamps and explicit partial results
