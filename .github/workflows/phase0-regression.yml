@@ -59,21 +59,28 @@ jobs:
           bash scripts/run_v1_canary_smoke.sh --help
 
   dashboard:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Set up Node.js
+        id: node
         uses: actions/setup-node@v4
         with:
-          node-version: "24.22.1"
-          cache: "npm"
-          cache-dependency-path: "dashboard/package-lock.json"
+          node-version: "24"
+
+      # Reuse only exact installs. The audit jobs always run a clean npm ci.
+      - uses: actions/cache@v4
+        id: modules
+        with:
+          path: dashboard/node_modules
+          key: dashboard-deps-ubuntu-24.04-${{ runner.arch }}-${{ steps.node.outputs.node-version }}-${{ hashFiles('dashboard/package*.json', 'dashboard/.npmrc', 'dashboard/vendor/**') }}
+      - if: steps.modules.outputs.cache-hit != 'true'
+        run: npm --prefix dashboard ci --no-audit --no-fund
 
       - uses: actions/cache@v4
         with:
           path: dashboard/.next/cache
-          key: next-webpack-${{ runner.os }}-${{ hashFiles('dashboard/package-lock.json', 'dashboard/next.config.*', 'dashboard/tsconfig.json') }}-${{ hashFiles('dashboard/src/**', 'dashboard/public/**') }}
+          key: next-webpack-${{ runner.os }}-${{ steps.node.outputs.node-version }}-${{ hashFiles('dashboard/package-lock.json', 'dashboard/next.config.*', 'dashboard/tsconfig.json') }}-${{ hashFiles('dashboard/src/**', 'dashboard/public/**') }}
           restore-keys: |
-            next-webpack-${{ runner.os }}-${{ hashFiles('dashboard/package-lock.json', 'dashboard/next.config.*', 'dashboard/tsconfig.json') }}-
-      - run: npm --prefix dashboard ci --prefer-offline --no-audit --no-fund
+            next-webpack-${{ runner.os }}-${{ steps.node.outputs.node-version }}-${{ hashFiles('dashboard/package-lock.json', 'dashboard/next.config.*', 'dashboard/tsconfig.json') }}-
       - run: make phase0-dashboard-build v1-pretargeting-dashboard
