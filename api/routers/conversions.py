@@ -34,6 +34,7 @@ from services.conversion_attribution_service import ConversionAttributionService
 from services.conversion_ingestion_service import ConversionIngestionService
 from services.conversion_normalizers import (
     normalize_adjust_payload,
+    normalize_appsflyer_payload as normalize_appsflyer_payload,
     normalize_appsflyer_payload_with_diagnostics,
     normalize_branch_payload,
     normalize_generic_payload,
