@@ -40,6 +40,7 @@ const SCOPE_LABELS: Record<AgentTokenScope, string> = {
   "agent:creatives:read": "Creative search and details",
   "agent:creative-performance:read": "Batch creative performance",
   "agent:assets:read": "Creative asset references",
+  "agent:evidence:import": "CSV imports only. Requires admin access to one buyer. Keep separate from MCP.",
   "agent:publishers:read": "Publisher owners, managers and sales contacts",
 };
 
@@ -65,6 +66,7 @@ function AgentTokensPage() {
   const [formErrors, setFormErrors] = useState<AgentTokenMintErrors>({});
   const [mintError, setMintError] = useState<string | null>(null);
   const [isMinting, setIsMinting] = useState(false);
+  const [importOnly, setImportOnly] = useState(false);
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
   const [copiedValue, setCopiedValue] = useState<"token" | "config" | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
@@ -175,7 +177,9 @@ function AgentTokensPage() {
 
   const handleScopeChange = (scope: AgentTokenScope, checked: boolean) => {
     setScopes((current) =>
-      checked ? [...current, scope] : current.filter((currentScope) => currentScope !== scope)
+      !checked ? current.filter((currentScope) => currentScope !== scope)
+        : scope === "agent:evidence:import" ? [scope]
+        : [...current.filter((s) => s !== "agent:evidence:import"), scope]
     );
     setFormErrors((current) => ({ ...current, scopes: undefined }));
   };
@@ -222,6 +226,7 @@ function AgentTokensPage() {
         scopes,
         expires_in_days: parsedExpiry,
       });
+      setImportOnly(scopes.includes("agent:evidence:import"));
       setRevealedToken(created.token);
       resetMintForm();
       void queryClient.invalidateQueries({ queryKey: ["agent-tokens"] });
@@ -259,7 +264,7 @@ function AgentTokensPage() {
             rtbcat: {
               type: "streamable-http",
               url: "https://mcp.rtb.cat/mcp",
-              headers: { Authorization: `Bearer ${revealedToken}` },
+              headers: { Authorization: "Bearer ${RTBCAT_AGENT_TOKEN}" },
             },
           },
         },
@@ -776,25 +781,29 @@ function AgentTokensPage() {
               </pre>
             </div>
 
-            <div className="mt-5">
-              <div className="flex items-center justify-between gap-3 mb-2">
-                <div>
-                  <h3 className="text-sm font-medium text-gray-900">MCP client configuration</h3>
-                  <p className="text-xs text-gray-500">Paste into your MCP client configuration.</p>
+            {importOnly ? (
+              <p className="mt-5 text-sm">Save as RTBCAT_IMPORT_TOKEN in the uploader’s secret store. Keep it out of MCP clients.</p>
+            ) : (
+              <div className="mt-5">
+                <div className="flex items-center justify-between gap-3 mb-2">
+                  <div>
+                    <h3 className="text-sm font-medium text-gray-900">MCP client configuration</h3>
+                    <p className="text-xs text-gray-500">Save RTBCAT_AGENT_TOKEN in the client secret store. Adapt the variable syntax to your client.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copyToClipboard(tokenConfig, "config")}
+                    className="inline-flex items-center px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
+                  >
+                    {copiedValue === "config" ? <Check className="h-4 w-4 mr-2 text-green-600" /> : <Copy className="h-4 w-4 mr-2" />}
+                    {copiedValue === "config" ? "Copied" : "Copy config"}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => copyToClipboard(tokenConfig, "config")}
-                  className="inline-flex items-center px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
-                >
-                  {copiedValue === "config" ? <Check className="h-4 w-4 mr-2 text-green-600" /> : <Copy className="h-4 w-4 mr-2" />}
-                  {copiedValue === "config" ? "Copied" : "Copy config"}
-                </button>
+                <pre className="p-4 bg-gray-950 text-gray-100 rounded-lg text-sm overflow-x-auto select-all">
+                  {tokenConfig}
+                </pre>
               </div>
-              <pre className="p-4 bg-gray-950 text-gray-100 rounded-lg text-sm overflow-x-auto select-all">
-                {tokenConfig}
-              </pre>
-            </div>
+            )}
 
             {copyError && <p className="mt-3 text-sm text-red-600">{copyError}</p>}
 

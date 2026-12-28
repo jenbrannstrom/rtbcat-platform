@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import HTTPException
 
 from services import optimization_evidence as db
+from services.inventory_evidence import inventory, publishers
 from services.agent_coverage import conversion_coverage, spend_coverage
 from services.optimization_models import Review, rank, simulate, size_case
 
@@ -44,7 +45,13 @@ OPERATIONS = (
     | COVERAGE
     | CREATIVE
     | SIMULATION
-    | {"simulate_creative_size_expansion", "detect_anomalies"}
+    | {
+        "simulate_creative_size_expansion",
+        "detect_anomalies",
+        "get_inventory_daily",
+        "discover_similar_inventory",
+        "get_publisher_quality",
+    }
 )
 
 
@@ -57,6 +64,16 @@ def missing(seat, spend):
     elif seat["status"] != "exact_matches_observed":
         gaps.append(
             "Check click-ID propagation and attribution before optimizing outcomes."
+        )
+    if not seat["bidder_clicks"] and not any(
+        source["exact_matches"] for source in seat["sources"]
+    ):
+        gaps.append(
+            "Supply the bidder click log with the same opaque IDs as postbacks, or match outcomes privately."
+        )
+    if not seat["placement_rows"]:
+        gaps.append(
+            "Provide placement totals to compare individual slots, or join supply reports locally."
         )
     if not seat["goals"]:
         gaps.append(
@@ -150,6 +167,13 @@ def draft(seat, report):
     if not seat["events"] or not seat["goals"]:
         lines.append(
             "Use spend as a signal of buying intent. Please confirm which placements deliver quality conversions."
+        )
+    if report.get("protect"):
+        protected = ", ".join(
+            str(row["label"] or row["segment"]) for row in report["protect"]
+        )
+        lines.append(
+            f"Protect delivery in {protected}. Check for more eligible supply in these segments before reducing requests."
         )
     for i, r in enumerate(report["recommendations"], 1):
         if "segment" in r:
@@ -313,6 +337,13 @@ async def review(operation: str, req: Review):
         raise HTTPException(404, "Buyer unavailable.")
     seat = coverage[0]
     result.update(currency=seat["currency_code"])
+    if operation in {"get_inventory_daily", "discover_similar_inventory"}:
+        return {
+            **result,
+            **await inventory(req, operation == "discover_similar_inventory"),
+        }
+    if operation == "get_publisher_quality":
+        return {**result, **await publishers(req)}
     if operation == "get_conversion_tracking_status":
         return {**result, "tracking": seat}
     spend = await spend_coverage(*req.window)
@@ -343,7 +374,7 @@ async def review(operation: str, req: Review):
         result.update(
             campaigns=goals[req.offset : req.offset + 100],
             campaign_count=len(goals),
-            measurement="Current creative membership. Qualified counts use exact click matches, direct attribution and clean/unknown fraud status. Missing days leave the floor unverified.",
+            measurement="Current creative membership. Reported counts use UTC event dates. Qualified counts use UTC click dates (event dates for legacy matches without a click date), exact matches and clean/unknown fraud status. Open click windows are provisional. Missing days leave the floor unverified.",
         )
         if operation not in PLANNING:
             return result
@@ -372,7 +403,7 @@ async def review(operation: str, req: Review):
         if not move and req.destination:
             raise HTTPException(400, "Destination is only valid for reallocation.")
         scenario = simulate(req, rows, move)
-        if seat["goals"] and seat["events"]:
+        if seat["goals"]:
             targets = {r["segment"]: r for r in rows}
             source = targets[req.segment]
             replacement = (
@@ -412,7 +443,7 @@ async def review(operation: str, req: Review):
                     min([cap] + [source["avg_qps"] * v / 100 for v in limits]), 3
                 )
         result["simulation"] = scenario
-    if seat["goals"] and seat["events"]:
+    if seat["goals"]:
         qualified = await db.qualified_segments(*req.window, req.dimension)
         counts = {}
         for q in qualified:
@@ -445,5 +476,12 @@ async def review(operation: str, req: Review):
     if operation in PLANNING:
         result["recommendations"] = recommendations(rows, weak, goals)
         result["protect"] = rank(rows, "find_high_value_inventory")[:3]
+        result["inventory_checks"] = {
+            "tool": "rtbcat_discover_similar_inventory",
+            "grains": ["placement"]
+            if seat["placement_rows"]
+            else ["app_creative", "app_country", "app_size", "web", "app"],
+            "review": "Start from proven demand. Check the seed and each candidate with rtbcat_get_inventory_daily and rtbcat_get_publisher_quality. Validate outcomes privately or via exact matches. Require manager approval for a bounded test.",
+        }
         result["draft"] = draft(seat, result)
     return result

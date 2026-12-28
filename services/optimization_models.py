@@ -16,6 +16,10 @@ class Review(BaseModel):
     buyer_id: str = Field(min_length=1, max_length=128)
     start_date: date | None = None
     end_date: date | None = None
+    grain: Literal[
+        "app", "app_creative", "app_country", "app_size", "web", "placement"
+    ] = "app"
+    seed_property_id: str | None = Field(None, min_length=1, max_length=300)
     dimension: Literal["geo", "publisher"] = "geo"
     segment: str | None = Field(None, min_length=1, max_length=300)
     destination: str | None = Field(None, min_length=1, max_length=300)

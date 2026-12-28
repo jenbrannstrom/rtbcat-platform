@@ -73,5 +73,10 @@ export function validateAgentTokenMint(
     }
   }
 
+  if (values.scopes.includes("agent:evidence:import")) {
+    if (values.scopes.length !== 1) errors.scopes = "Create separate credentials for imports and reading.";
+    if (!values.buyerId) errors.buyerScope = "Choose one buyer administered by this user.";
+  }
+
   return errors;
 }

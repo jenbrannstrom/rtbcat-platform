@@ -1,15 +1,9 @@
 """The client exercise and its guardrails, including a real isolated Postgres replay."""
 
-import os
-from pathlib import Path
-from uuid import uuid4
-
 import httpx
 import psycopg
 import pytest
 from fastapi import FastAPI, HTTPException
-from psycopg import sql
-from psycopg.conninfo import make_conninfo
 from pydantic import ValidationError
 
 from api.dependencies import get_store
@@ -87,34 +81,6 @@ async def test_new_tools_cannot_escape_the_token_or_apply():
             "rtbcat_prepare_manager_approval", {"buyer_id": "buyer-alpha", "send": True}
         )
         assert msg["error"]["code"] == -32602
-
-
-@pytest.fixture
-def disposable_buyer(monkeypatch):
-    """Only create and remove a unique sibling of the dedicated SQL test DB."""
-    dsn = os.environ.get("RTBCAT_SQL_TEST_DSN")
-    if not dsn:
-        pytest.skip("Use the dedicated rtbcat_query_tests PostgreSQL service")
-    from scripts.postgres_migrate import run_migrations
-
-    dbname = "test_agent_" + uuid4().hex
-    with psycopg.connect(dsn, autocommit=True) as root:
-        assert root.info.dbname == "rtbcat_query_tests"
-        root.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(dbname)))
-        try:
-            scoped = make_conninfo(dsn, dbname=dbname)
-            monkeypatch.setenv("POSTGRES_DSN", scoped)
-            monkeypatch.setenv("POSTGRES_SERVING_DSN", scoped)
-            assert run_migrations()[1] == 0
-            with psycopg.connect(scoped) as c:
-                c.execute(
-                    (
-                        Path(__file__).parent / "fixtures" / "agent_review.sql"
-                    ).read_text()
-                )
-            yield scoped
-        finally:
-            root.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(dbname)))
 
 
 @pytest.mark.asyncio

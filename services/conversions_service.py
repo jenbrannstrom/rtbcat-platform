@@ -84,21 +84,22 @@ class ConversionsService:
                     COALESCE(NULLIF(BTRIM(e.country), ''), aj.matched_country, '') AS country,
                     COALESCE(NULLIF(BTRIM(e.publisher_id), ''), aj.matched_publisher_id, '') AS publisher_id,
                     COALESCE(NULLIF(BTRIM(e.creative_id), ''), aj.matched_creative_id, '') AS creative_id,
-                    COALESCE(NULLIF(BTRIM(e.app_id), ''), aj.matched_app_id, '') AS app_id,
+                    CASE WHEN aj.join_mode='exact_clickid' THEN COALESCE(aj.matched_app_id,'')
+                         ELSE COALESCE(NULLIF(BTRIM(e.app_id), ''), aj.matched_app_id, '') END AS app_id,
                     e.source_type,
                     e.event_type,
                     COUNT(*)::bigint AS event_count,
                     COALESCE(SUM(e.event_value), 0)::numeric(18,6) AS event_value_total
                 FROM conversion_events e
                 LEFT JOIN LATERAL (
-                    SELECT
+                    SELECT j.join_mode,
                         NULLIF(BTRIM(COALESCE(j.matched_billing_id, '')), '') AS matched_billing_id,
                         NULLIF(BTRIM(COALESCE(j.matched_country, '')), '') AS matched_country,
                         NULLIF(BTRIM(COALESCE(j.matched_publisher_id, '')), '') AS matched_publisher_id,
                         NULLIF(BTRIM(COALESCE(j.matched_creative_id, '')), '') AS matched_creative_id,
                         NULLIF(BTRIM(COALESCE(j.matched_app_id, '')), '') AS matched_app_id
                     FROM conversion_attribution_joins j
-                    WHERE j.conversion_event_id = e.id
+                    WHERE j.conversion_event_id = e.id AND j.buyer_id=e.buyer_id
                       AND j.join_status = 'matched'
                     ORDER BY
                         CASE j.join_mode

@@ -3,6 +3,8 @@
 Use this API when an external agent needs buyer-scoped, precomputed evidence
 for summaries, creative review, or creative performance analysis.
 
+See the [buyer agent runbook](BUYER_AGENT.md) for setup, CSV schemas and private joins. The optional write endpoint accepts raw UTF-8 CSV at `POST /api/agent/v1/evidence/{buyer_id}/{kind}` with `kind` equal to `clicks`, `placements` or `conversions`. The default is a dry run. Only an authorized upload with `?commit=true` persists the batch. This endpoint is separate from MCP.
+
 ## Auth Model
 
 Outside agents use revocable app tokens:
@@ -25,6 +27,7 @@ Outside agents use revocable app tokens:
   - `agent:creative-performance:read` — batch creative performance
   - `agent:assets:read` — creative asset references
   - `agent:publishers:read` — live publisher owner/manager/seller/contact evidence
+  - `agent:evidence:import` — single explicit buyer with current admin access, issued alone for evidence uploads
 - each read route enforces its own scope; `/me` accepts any valid token
 
 Do not give outside agents the legacy `CATSCAN_API_KEY`. That key authenticates
@@ -404,6 +407,7 @@ unconfigured until an operator sets their currency.
 - Rotate tokens at least every 90 days.
 - Store tokens only in a secrets manager.
 - Audit actions:
+  - `agent_evidence_import`
   - `agent_token_create`
   - `agent_token_revoke`
   - `agent_stats_summary_read`

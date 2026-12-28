@@ -18,6 +18,7 @@ BASIC = {
     "list_approved_changes": "List up to 100 approved, queued, unverified or applied QPS proposals. Only confirmed applied changes have impact analysis.",
 }
 DISCOVER = {
+    "get_publisher_quality": "Compare Google delivery with separate buyer-reported measurements. Valid impression percentage needs 100 measured and 50% coverage. Missing evidence is unscored. Pages of 50.",
     "list_campaigns": "Discover campaign IDs, goals and exact attributed results for current creative membership.",
     "list_pretargeting_configs": "Discover billing IDs, configuration names, states and delivery. Use billing IDs for investigate_config.",
 }
@@ -68,7 +69,16 @@ def register_optimization_tools(server, runtime: ToolRuntime):
                 return await run(op, context, buyer_id, start_date, end_date)
         elif op in DISCOVER:
 
-            @tool(op, desc + " Pages of 100 using offset." + DEFAULTS)
+            @tool(
+                op,
+                desc
+                + (
+                    ""
+                    if op == "get_publisher_quality"
+                    else " Pages of 100 using offset."
+                )
+                + DEFAULTS,
+            )
             async def discover(
                 context: Context,
                 buyer_id: str,
@@ -158,6 +168,66 @@ def register_optimization_tools(server, runtime: ToolRuntime):
                     percent=percent,
                     retain_pct=retain_pct,
                 )
+
+    @tool(
+        "get_inventory_daily",
+        "Daily app, app_creative, app_country, app_size, web domain or buyer-supplied placement rows. Use one grain at a time. Filter creative only on app_creative or placement. Pages of 50."
+        + DEFAULTS,
+    )
+    async def inventory_daily(
+        context: Context,
+        buyer_id: str,
+        grain: Literal[
+            "app", "app_creative", "app_country", "app_size", "web", "placement"
+        ] = "app",
+        start_date: str | None = None,
+        end_date: str | None = None,
+        billing_id: str | None = None,
+        creative_id: str | None = None,
+        offset: int = 0,
+    ):
+        return await run(
+            "get_inventory_daily",
+            context,
+            buyer_id,
+            start_date,
+            end_date,
+            grain=grain,
+            billing_id=billing_id,
+            creative_id=creative_id,
+            offset=offset,
+        )
+
+    @tool(
+        "discover_similar_inventory",
+        "Find observed alternatives to the highest spend property or a chosen seed_property_id within a config. Use placement for country and format or app_creative for shared creative. Pages of 50."
+        + DEFAULTS,
+    )
+    async def similar(
+        context: Context,
+        buyer_id: str,
+        grain: Literal[
+            "app", "app_creative", "app_country", "app_size", "web", "placement"
+        ] = "app",
+        start_date: str | None = None,
+        end_date: str | None = None,
+        billing_id: str | None = None,
+        creative_id: str | None = None,
+        seed_property_id: str | None = None,
+        offset: int = 0,
+    ):
+        return await run(
+            "discover_similar_inventory",
+            context,
+            buyer_id,
+            start_date,
+            end_date,
+            grain=grain,
+            billing_id=billing_id,
+            creative_id=creative_id,
+            seed_property_id=seed_property_id,
+            offset=offset,
+        )
 
     for op, desc in {
         **BASIC,

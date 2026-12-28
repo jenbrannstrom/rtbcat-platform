@@ -1,0 +1,2 @@
+buyer_id,click_id,click_ts,creative_id,billing_id,publisher_id,country,app_id,placement_id,ad_format
+101,opaque-1,2025-02-10T01:00:00Z,hero,301,p1,PHL,com.demo,top,banner

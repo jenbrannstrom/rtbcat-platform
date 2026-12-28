@@ -40,7 +40,7 @@ Its draft described a conditional, budget-neutral test moving $18 from Coast to 
 
 ## Follow-up checks
 
-The automated test exercises all 22 additional tools. It verifies that a 20% Coast cut projects a low of 8.4 purchases per day, below the protected floor. The test checks 1.8× ROAS when every qualified purchase has a same-currency value and verifies that mixed currencies suppress ROAS. It also covers missing conversion activity, offsetting daily cost errors, a queued proposal that must remain unmeasurable, an out-of-scope buyer, and rejection of a send request.
+The automated test exercises every analysis operation. The [buyer workflow test](../tests/test_buyer_inventory.py) also covers credential revocation, CSV replay, late clicks, placement scoring, SDK onboarding and private joins. It verifies that a 20% Coast cut projects a low of 8.4 purchases per day, below the protected floor. The test checks 1.8× ROAS when every qualified purchase has a same-currency value and verifies that mixed currencies suppress ROAS. It also covers missing conversion activity, offsetting daily cost errors, a queued proposal that must remain unmeasurable, an out-of-scope buyer, and rejection of a send request.
 
 Run `python -m pytest -q tests/test_agent_optimization.py` in the repository's Python environment. Set `RTBCAT_SQL_TEST_DSN` to a dedicated disposable PostgreSQL service with a database named `rtbcat_query_tests` and permission to create a sibling database. The integration test migrates and removes that sibling. Without the variable, the PostgreSQL case is skipped. The fixture lives in `tests/fixtures/agent_review.sql`.
 

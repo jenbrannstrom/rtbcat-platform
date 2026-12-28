@@ -399,9 +399,9 @@ These endpoints are analytics/diagnostics only (no auto-apply actions):
 
 Design notes:
 
-- `exact_clickid` mode currently reports `blocked` when click IDs exist but RTB clickid dimension is not ingested.
-- `fallback_creative_time` mode attempts buyer+creative+time-window matching and returns confidence/reason fields.
-- Use this API to gate future automation: require exact coverage or high-confidence fallback thresholds before hard actions.
+- Migration 079 adds a [bidder click import](BUYER_AGENT.md#optional-evidence-import). For new exact provider matches a secure server must send a single-seat import credential in `X-CatScan-Agent-Token` alongside any configured webhook authentication. A buyer ID in a payload alone cannot verify ownership. Never put this credential in the query string or a pixel. Match on buyer and unique click ID. Clicks must precede or coincide with the event within 720 hours. Missing logs, conflicting dimensions and incompatible touches remain unmatched. Inserting a late click retries the match.
+- `fallback_creative_time` uses buyer, creative and time only for events without a click ID. It is diagnostic evidence.
+- Require campaign-manager approval for every targeting and QPS change. Never count a fallback as an exact goal match.
 
 Operational helper script:
 

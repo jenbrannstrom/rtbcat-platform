@@ -20,6 +20,7 @@ AGENT_CREATIVES_READ_SCOPE = "agent:creatives:read"
 AGENT_CREATIVE_PERFORMANCE_READ_SCOPE = "agent:creative-performance:read"
 AGENT_ASSETS_READ_SCOPE = "agent:assets:read"
 AGENT_PUBLISHERS_READ_SCOPE = "agent:publishers:read"
+AGENT_IMPORT_SCOPE = "agent:evidence:import"
 AGENT_TOKEN_SCOPES = frozenset(
     {
         AGENT_STATS_READ_SCOPE,
@@ -190,6 +191,9 @@ class AgentTokenService:
         scopes: Iterable[str] | None = None,
         expires_in_days: int = 90,
     ) -> CreatedAgentToken:
+        scopes = list(scopes or [AGENT_STATS_READ_SCOPE])
+        if AGENT_IMPORT_SCOPE in scopes and (set(scopes) != {AGENT_IMPORT_SCOPE} or not buyer_id or buyer_ids is not None):
+            raise ValueError("Import credentials require one explicit buyer and no other scope.")
         if buyer_ids is not None:
             if not buyer_ids or buyer_id:
                 raise ValueError("buyer_ids must be a non-empty list without buyer_id.")

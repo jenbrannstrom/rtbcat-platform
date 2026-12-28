@@ -117,3 +117,10 @@ describe("validateAgentTokenMint", () => {
     ).toBe("Select at most 50 buyers.");
   });
 });
+
+it("keeps evidence uploads single-buyer and separate from MCP", () => {
+  const upload: AgentTokenMintValues = { ...validValues, scopes: ["agent:evidence:import"] };
+  expect(validateAgentTokenMint(upload)).toEqual({});
+  expect(validateAgentTokenMint({ ...upload, scopes: [...upload.scopes, "agent:stats:read"] }).scopes).toBeTruthy();
+  expect(validateAgentTokenMint({ ...upload, buyerId: "", allGrantedBuyers: true }).buyerScope).toBeTruthy();
+});

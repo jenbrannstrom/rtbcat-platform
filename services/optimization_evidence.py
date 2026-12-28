@@ -34,11 +34,37 @@ async def configurations(buyer, start, end):
     )
 
 
+# Preserve event-day receipts, but charge a goal to the day its click was bought.
+# Only pre-click-log exact matches may lack a matched day. Scan the following
+# 30 days too, since a conversion can arrive up to 720 hours after its click.
+_GOAL_EVENTS = """
+    period AS (SELECT %s::date lo,%s::date hi),
+    goal_events AS (
+      SELECT g.campaign_id,g.target_cpa,g.min_daily_conversions,e.event_type,
+             e.country,e.publisher_id,e.billing_id,e.currency,e.event_value,
+             (e.event_ts AT TIME ZONE 'UTC')::date BETWEEN lo AND hi AS received,
+             coalesce(j.matched_metric_date,(e.event_ts AT TIME ZONE 'UTC')::date) AS cohort_day,
+             j.join_status='matched' AND e.attribution_type IN ('last_click','view_through')
+                AND e.fraud_status IN ('clean','unknown') AS eligible
+      FROM buyer_attributed_events e
+      JOIN creatives c ON c.buyer_id=e.buyer_id AND c.id=e.creative_id
+      JOIN creative_campaigns cc ON cc.creative_id=c.id
+      JOIN campaign_delivery_goals g ON g.buyer_id=e.buyer_id AND g.campaign_id=cc.campaign_id
+          AND g.event_type=e.event_type
+      LEFT JOIN conversion_attribution_joins j ON j.conversion_event_id=e.id
+          AND j.buyer_id=e.buyer_id AND j.join_mode='exact_clickid'
+      CROSS JOIN period
+      WHERE e.buyer_id=%s AND e.event_ts >= (lo::timestamp AT TIME ZONE 'UTC')
+        AND e.event_ts < ((hi+31)::timestamp AT TIME ZONE 'UTC')
+    )
+"""
+
+
 async def campaigns(buyer, start, end, trusted, billing=None):
     # Membership comes from this buyer's creatives, never a client-provided campaign name.
     rows = await query(
-        """
-        WITH members AS (
+        f"""
+        WITH {_GOAL_EVENTS}, members AS (
           SELECT cc.campaign_id,c.id creative_id FROM creatives c
           JOIN creative_campaigns cc ON cc.creative_id=c.id WHERE c.buyer_id=%s
         ), inventory AS (
@@ -48,33 +74,35 @@ async def campaigns(buyer, start, end, trusted, billing=None):
              AND d.buyer_account_id=%s AND d.metric_date BETWEEN %s AND %s
              AND (%s::text IS NULL OR d.billing_id=%s) GROUP BY 1
         ), observed AS (
-          SELECT m.campaign_id,(e.event_ts AT TIME ZONE 'UTC')::date AS event_day,
-             j.join_status='matched' AND e.attribution_type IN ('last_click','view_through')
-             AND e.fraud_status IN ('clean','unknown') AS eligible,
+          SELECT e.campaign_id,e.cohort_day,e.received,
+             e.eligible AND e.cohort_day BETWEEN lo AND hi AS qualified,
              CASE WHEN e.currency=s.currency_code AND e.event_type IN ('purchase','first_purchase','subscription')
                  THEN e.event_value END AS revenue
-          FROM conversion_events e JOIN members m USING(creative_id)
-          JOIN buyer_seats s ON s.buyer_id=e.buyer_id
-          JOIN campaign_delivery_goals g ON g.buyer_id=e.buyer_id AND g.campaign_id=m.campaign_id
-             AND g.event_type=e.event_type
-          LEFT JOIN conversion_attribution_joins j ON j.conversion_event_id=e.id
-             AND j.buyer_id=e.buyer_id AND j.join_mode='exact_clickid'
-          WHERE e.buyer_id=%s AND e.event_ts>=%s AND e.event_ts<%s::date+1 AND (%s::text IS NULL OR e.billing_id=%s)
+          FROM goal_events e CROSS JOIN period
+          JOIN buyer_seats s ON s.buyer_id=%s
+          WHERE (e.received OR (e.eligible AND e.cohort_day BETWEEN lo AND hi))
+            AND (%s::text IS NULL OR e.billing_id=%s)
         ), qualified AS (
-          SELECT campaign_id,event_day,count(*) reported,count(*) FILTER (WHERE eligible) qualified,
-                 sum(revenue) FILTER (WHERE eligible) revenue,count(revenue) FILTER (WHERE eligible) valued
+          SELECT campaign_id,cohort_day,count(*) FILTER (WHERE received) reported,
+                 count(*) FILTER (WHERE qualified) qualified,
+                 sum(revenue) FILTER (WHERE qualified) revenue,count(revenue) FILTER (WHERE qualified) valued
           FROM observed GROUP BY 1,2
         )
         SELECT i.*,c.name,g.event_type,g.target_cpa,g.min_daily_conversions,
+               (SELECT hi < (now() AT TIME ZONE 'UTC')::date - 30 FROM period) click_window_closed,
                q.reported,q.qualified,q.event_days,q.lowest_daily,q.revenue,q.valued
         FROM inventory i LEFT JOIN campaigns c ON c.id=i.campaign_id
         LEFT JOIN campaign_delivery_goals g ON g.campaign_id=i.campaign_id AND g.buyer_id=%s
         LEFT JOIN (SELECT campaign_id,sum(reported)::bigint reported,
-                   sum(qualified)::bigint qualified,count(*) event_days,min(qualified) lowest_daily,
+                   sum(qualified)::bigint qualified,count(*) FILTER (WHERE qualified>0) event_days,
+                   min(qualified) FILTER (WHERE qualified>0) lowest_daily,
                    sum(valued)::bigint valued,sum(revenue) revenue
                    FROM qualified GROUP BY 1) q ON q.campaign_id=i.campaign_id
         ORDER BY cost DESC NULLS LAST,i.campaign_id
     """,
+        start,
+        end,
+        buyer,
         buyer,
         buyer,
         start,
@@ -82,8 +110,6 @@ async def campaigns(buyer, start, end, trusted, billing=None):
         billing,
         billing,
         buyer,
-        start,
-        end,
         billing,
         billing,
         buyer,
@@ -309,23 +335,17 @@ async def qualified_segments(buyer, start, end, dimension):
     key = DIMENSIONS[dimension][0]
     return await query(
         f"""
-        SELECT cc.campaign_id,g.event_type,g.min_daily_conversions,g.target_cpa,
-          e.{key} segment,count(*) qualified,count(DISTINCT (e.event_ts AT TIME ZONE 'UTC')::date) event_days
-        FROM conversion_events e
-        JOIN conversion_attribution_joins j ON j.conversion_event_id=e.id AND j.buyer_id=e.buyer_id
-          AND j.join_status='matched' AND j.join_mode='exact_clickid'
-        JOIN creatives c ON c.id=e.creative_id AND c.buyer_id=e.buyer_id
-        JOIN creative_campaigns cc ON cc.creative_id=c.id
-        JOIN campaign_delivery_goals g ON g.buyer_id=e.buyer_id AND g.campaign_id=cc.campaign_id
-           AND g.event_type=e.event_type
-        WHERE e.buyer_id=%s AND e.event_ts>=%s AND e.event_ts<%s::date+1
-          AND e.attribution_type IN ('last_click','view_through') AND e.fraud_status IN ('clean','unknown')
-          AND nullif(trim(e.{key}),'') IS NOT NULL
+        WITH {_GOAL_EVENTS}
+        SELECT campaign_id,event_type,min_daily_conversions,target_cpa,
+          e.{key} segment,count(*) qualified,count(DISTINCT cohort_day) event_days,
+          (SELECT hi < (now() AT TIME ZONE 'UTC')::date - 30 FROM period) click_window_closed
+        FROM goal_events e CROSS JOIN period
+        WHERE eligible AND cohort_day BETWEEN lo AND hi AND nullif(trim(e.{key}),'') IS NOT NULL
         GROUP BY 1,2,3,4,5 ORDER BY qualified DESC
     """,
-        buyer,
         start,
         end,
+        buyer,
     )
 
 
@@ -361,31 +381,28 @@ async def daily_risk(req, replacement_ratio):
     column = DIMENSIONS[req.dimension][0]
     rows = await query(
         f"""
-        WITH daily AS (
-          SELECT g.campaign_id,g.min_daily_conversions,(e.event_ts AT TIME ZONE 'UTC')::date AS dt,
+        WITH {_GOAL_EVENTS}, daily AS (
+          SELECT campaign_id,min_daily_conversions,cohort_day,
             count(*) n,count(*) FILTER (WHERE e.{column}=%s) removed,
             count(*) FILTER (WHERE e.{column}=%s) added,
             count(*) FILTER (WHERE nullif(trim(e.{column}),'') IS NULL) unplaced
-          FROM conversion_events e
-          JOIN conversion_attribution_joins j ON j.buyer_id=e.buyer_id AND j.conversion_event_id=e.id
-            AND j.join_status='matched' AND j.join_mode='exact_clickid'
-          JOIN creatives c ON c.buyer_id=e.buyer_id AND c.id=e.creative_id
-          JOIN creative_campaigns cc ON cc.creative_id=c.id
-          JOIN campaign_delivery_goals g ON g.buyer_id=e.buyer_id AND g.event_type=e.event_type AND g.campaign_id=cc.campaign_id
-          WHERE e.buyer_id=%s AND e.event_ts>=%s AND e.event_ts<%s::date+1
-            AND e.attribution_type IN ('last_click','view_through') AND e.fraud_status IN ('clean','unknown')
+          FROM goal_events e CROSS JOIN period
+          WHERE eligible AND cohort_day BETWEEN lo AND hi
           GROUP BY 1,2,3
         )
         SELECT campaign_id,min_daily_conversions,count(*) event_days,sum(unplaced)::bigint unplaced,
           sum(removed)::bigint source_events,sum(added)::bigint destination_events,
           min(n - removed * %s::float8 + added * %s::float8) projected_minimum,
           min((n-min_daily_conversions)::float8 / nullif(removed,0)) max_cut,
-          min(n) baseline_minimum
+          min(n) baseline_minimum,
+          (SELECT hi < (now() AT TIME ZONE 'UTC')::date - 30 FROM period) click_window_closed
         FROM daily GROUP BY 1,2 ORDER BY source_events DESC LIMIT 100
     """,
+        req.start_date,
+        req.end_date,
+        req.buyer_id,
         req.segment,
         req.destination,
-        *req.window,
         req.percent / 100,
         replacement_ratio,
     )

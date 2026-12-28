@@ -1,5 +1,7 @@
 # RTBcat MCP — Handover & Customer-Setup Roadmap
 
+> Historical snapshot. Use the [buyer agent runbook](docs/BUYER_AGENT.md) and [current tool contract](docs/MCP_SERVER.md) for new integrations.
+>
 > Status date: 2026-11-06. Part 1 records what is live and how to operate
 > it. Part 2 is the roadmap for making customer setup self-serve — a plan,
 > not a build order that has started.

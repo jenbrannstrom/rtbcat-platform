@@ -5,17 +5,18 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from api.dependencies import get_store, require_admin, resolve_buyer_id
+from api.dependencies import get_store, require_admin, resolve_admin_buyer_id, resolve_buyer_id
 from services.agent_data_quality_service import AgentDataQualityService
 from services.agent_stats_service import AgentStatsService
 from services.agent_token_service import (
     AGENT_STATS_READ_SCOPE,
     AGENT_TOKEN_SCOPES,
+    AGENT_IMPORT_SCOPE,
     AgentAuthContext,
     AgentTokenRecord,
     AgentTokenService,
@@ -264,6 +265,11 @@ async def _validate_token_target(
     if not target_user.is_active:
         raise HTTPException(status_code=400, detail="Agent user is inactive.")
 
+    if AGENT_IMPORT_SCOPE in payload.scopes:
+        if set(payload.scopes) != {AGENT_IMPORT_SCOPE} or not payload.buyer_id:
+            raise HTTPException(400, "Import credentials require one explicit buyer and no other scope.")
+        await resolve_admin_buyer_id(payload.buyer_id, user=target_user)
+
     if payload.all_granted_buyers and payload.buyer_id:
         raise HTTPException(
             status_code=400,
@@ -482,8 +488,8 @@ async def list_agent_buyers(
     buyer_ids: list[str] | None
     if token_scope is not None:
         buyer_ids = token_scope
-        if context.token.buyer_ids is not None and context.user.role != "sudo":
-            # A list minted against seat grants never outlives those grants.
+        if context.user.role != "sudo":
+            # Neither a single seat nor a list may outlive the user's grants.
             granted = set(await auth_service.get_user_buyer_seat_ids(context.user.id))
             buyer_ids = [buyer_id for buyer_id in token_scope if buyer_id in granted]
         scope_source = "token_hard_scope"
@@ -570,7 +576,7 @@ async def create_agent_token(
 ) -> AgentTokenCreateResponse:
     """Create a revocable bearer token for a buyer-scoped agent user."""
     requested_scopes = set(payload.scopes or [AGENT_STATS_READ_SCOPE])
-    if not requested_scopes.issubset(AGENT_TOKEN_SCOPES):
+    if not requested_scopes.issubset(AGENT_TOKEN_SCOPES | {AGENT_IMPORT_SCOPE}):
         raise HTTPException(status_code=400, detail="Unsupported agent token scope.")
 
     token_buyer_id, token_buyer_ids = await _validate_token_target(
@@ -647,3 +653,40 @@ async def revoke_agent_token(
         resource_id=token_id,
     )
     return {"status": "revoked", "token_id": token_id}
+
+
+async def check_import_buyer(context: AgentAuthContext, buyer_id: str) -> None:
+    if (context.token.buyer_id != buyer_id or context.token.buyer_ids is not None
+            or set(context.token.scopes) != {AGENT_IMPORT_SCOPE}):
+        raise HTTPException(403, "Single-buyer import credential required.")
+    await resolve_admin_buyer_id(buyer_id, user=context.user)
+
+
+@router.post("/evidence/{buyer_id}/{kind}")
+async def import_buyer_evidence(
+    request: Request,
+    buyer_id: str,
+    kind: Literal["clicks", "conversions", "placements"],
+    commit: bool = False,
+    context: AgentAuthContext = Depends(require_agent_scope(AGENT_IMPORT_SCOPE)),
+    auth_service: AuthService = Depends(get_auth_service),
+):
+    """Authenticated CSV only. Never registered as an MCP tool."""
+    from services.buyer_import import MAX_BYTES, import_csv
+
+    await check_import_buyer(context, buyer_id)
+    if request.headers.get("content-type", "").split(";")[0].lower() != "text/csv":
+        raise HTTPException(415, "Use text/csv.")
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > MAX_BYTES:
+            raise HTTPException(413, "Split CSV into smaller batches.")
+        data.extend(chunk)
+    result = await import_csv(kind, buyer_id, data, commit)
+    await auth_service.log_audit(
+        audit_id=str(uuid.uuid4()), action="agent_evidence_import", user_id=context.user.id,
+        resource_type="agent_api", resource_id=buyer_id,
+        details=f"token_id={context.token.id}; kind={kind}; commit={commit}; new={result['new_rows']}",
+        ip_address=request.client.host if request.client else None,
+    )
+    return result

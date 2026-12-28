@@ -60,65 +60,22 @@ class ConversionAttributionService:
             DELETE FROM conversion_attribution_joins j
             USING conversion_events e
             WHERE j.conversion_event_id = e.id
+              AND j.join_mode = 'fallback_creative_time'
               AND e.buyer_id = %s
               AND e.source_type = %s
-              AND e.event_ts::date BETWEEN %s::date AND %s::date
+              AND (e.event_ts AT TIME ZONE 'UTC')::date BETWEEN %s::date AND %s::date
             """,
             (buyer_id, source_type, start.isoformat(), end.isoformat()),
         )
 
         exact_inserted = await pg_execute(
             """
-            INSERT INTO conversion_attribution_joins (
-                conversion_event_id,
-                conversion_event_ts,
-                buyer_id,
-                source_type,
-                join_mode,
-                join_status,
-                confidence,
-                reason,
-                matched_metric_date,
-                fallback_window_days,
-                fallback_candidate_count,
-                created_at,
-                updated_at
-            )
-            SELECT
-                e.id,
-                e.event_ts,
-                e.buyer_id,
-                e.source_type,
-                'exact_clickid',
-                CASE
-                    WHEN COALESCE(e.click_id, '') = '' THEN 'unmatched'
-                    ELSE 'blocked'
-                END,
-                0::numeric(8,6),
-                CASE
-                    WHEN COALESCE(e.click_id, '') = '' THEN 'missing_click_id_in_conversion_event'
-                    ELSE 'rtb_clickid_dimension_not_ingested'
-                END,
-                e.event_ts::date,
-                %s,
-                0,
-                NOW(),
-                NOW()
-            FROM conversion_events e
-            WHERE e.buyer_id = %s
-              AND e.source_type = %s
-              AND e.event_ts::date BETWEEN %s::date AND %s::date
-            ON CONFLICT (conversion_event_id, join_mode) DO UPDATE SET
-                join_status = EXCLUDED.join_status,
-                confidence = EXCLUDED.confidence,
-                reason = EXCLUDED.reason,
-                matched_metric_date = EXCLUDED.matched_metric_date,
-                fallback_window_days = EXCLUDED.fallback_window_days,
-                fallback_candidate_count = EXCLUDED.fallback_candidate_count,
-                updated_at = NOW()
+            -- exact_clickid evidence follows the same rules as incoming events.
+            SELECT record_buyer_click_match(id) FROM conversion_events
+            WHERE buyer_id=%s AND source_type=%s
+              AND (event_ts AT TIME ZONE 'UTC')::date BETWEEN %s AND %s
             """,
             (
-                safe_fallback_window_days,
                 buyer_id,
                 source_type,
                 start.isoformat(),
@@ -132,7 +89,7 @@ class ConversionAttributionService:
                 SELECT
                     e.id AS conversion_event_id,
                     e.event_ts,
-                    e.event_ts::date AS event_date,
+                    (e.event_ts AT TIME ZONE 'UTC')::date AS event_date,
                     e.buyer_id,
                     e.source_type,
                     COALESCE(e.creative_id, '') AS creative_id,
@@ -141,8 +98,9 @@ class ConversionAttributionService:
                     COALESCE(e.country, '') AS country
                 FROM conversion_events e
                 WHERE e.buyer_id = %s
+                  AND NULLIF(TRIM(e.click_id),'') IS NULL
                   AND e.source_type = %s
-                  AND e.event_ts::date BETWEEN %s::date AND %s::date
+                  AND (e.event_ts AT TIME ZONE 'UTC')::date BETWEEN %s::date AND %s::date
             ),
             cand AS (
                 SELECT

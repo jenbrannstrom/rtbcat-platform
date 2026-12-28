@@ -8,7 +8,7 @@ scoring and helps you evaluate true campaign performance.
 
 ## Conversion sources
 
-Cat-Scan supports two integration methods:
+For agent-driven setup, follow the [buyer agent runbook](../docs/BUYER_AGENT.md). Keep outcomes private by joining exported delivery data locally, or import click logs and conversions with a separate admin credential. A conversion needs a corresponding bidder click for exact click attribution.
 
 ### Pixel
 
@@ -17,7 +17,7 @@ A tracking pixel fires on your conversion page (e.g., checkout confirmation).
 - Endpoint: `/api/conversions/pixel`
 - Parameters: `buyer_id`, `source_type=pixel`, `event_name`, `event_value`,
   `currency`, `event_ts`
-- No server-side setup required beyond placing the pixel on your page.
+- Verify receipt and click-ID propagation before counting matches.
 
 ### Webhook
 
@@ -33,7 +33,7 @@ Cat-Scan provides layered webhook security:
 
 | Feature | What it does |
 |---------|-------------|
-| **HMAC verification** | Each webhook request is signed with a shared secret. Cat-Scan rejects unsigned or mis-signed requests. |
+| **HMAC verification** | Configure the provider secret and verify signature enforcement for the selected connector. |
 | **Rate limiting** | Prevents abuse by capping requests per time window. |
 | **Freshness monitoring** | Alerts if webhook events stop arriving (staleness detection). |
 

@@ -24,7 +24,7 @@ async def conversion_coverage(buyers: list[str], start: date, end: date) -> list
              count(*) FILTER (WHERE nullif(creative_id,'') IS NOT NULL AND nullif(billing_id,'') IS NOT NULL) scoped,
              count(*) FILTER (WHERE nullif(app_id,'') IS NOT NULL OR nullif(publisher_id,'') IS NOT NULL) placed,
              count(*) FILTER (WHERE event_value>0 AND currency=s.currency_code) valued
-          FROM conversion_events e JOIN scope s USING(buyer_id), period
+          FROM buyer_attributed_events e JOIN scope s USING(buyer_id), period
           WHERE event_ts>=lo AND event_ts<hi+1 GROUP BY 1,2,3
         ), raw AS (
           SELECT buyer_id,source_type,count(*) attempts,max(received_at) last_attempt,
@@ -59,6 +59,8 @@ async def conversion_coverage(buyers: list[str], start: date, end: date) -> list
           UNION SELECT buyer_id,source_type FROM matches UNION SELECT buyer_id,source_type FROM daily
         )
         SELECT s.buyer_id,s.display_name,s.currency_code,
+          (SELECT count(*) FROM buyer_clicks b,period WHERE b.buyer_id=s.buyer_id AND b.click_ts>=lo AND b.click_ts<hi+1) bidder_clicks,
+          (SELECT count(*) FROM buyer_placement_daily b,period WHERE b.buyer_id=s.buyer_id AND metric_date BETWEEN lo AND hi) placement_rows,
           (SELECT max(event_ts) FROM conversion_events WHERE buyer_id=s.buyer_id) last_stored_event,
           (SELECT count(*) FROM campaign_delivery_goals WHERE buyer_id=s.buyer_id) goals,
           source_type,attempts,last_attempt,coalesce(r.accepted,l.accepted) accepted,
@@ -84,6 +86,8 @@ async def conversion_coverage(buyers: list[str], start: date, end: date) -> list
                 "display_name",
                 "currency_code",
                 "last_stored_event",
+                "bidder_clicks",
+                "placement_rows",
                 "goals",
             )
         }
@@ -97,7 +101,10 @@ async def conversion_coverage(buyers: list[str], start: date, end: date) -> list
             state = (
                 "activity_without_stored_events" if sources else "no_recorded_activity"
             )
-        elif not any(s["visible_by_config"] for s in sources):
+        elif not any(
+            s["visible_by_config"] or any(t["scoped"] for t in s["event_types"] or [])
+            for s in sources
+        ):
             state = "events_without_config_attribution"
         elif not any(s["exact_matches"] for s in sources):
             state = "check_attribution"

@@ -160,6 +160,7 @@ class ConversionIngestionService:
         source_type: str,
         payload: dict[str, Any],
         buyer_id_override: Optional[str] = None,
+        buyer_verified: bool = False,
         idempotency_key: Optional[str] = None,
         import_batch_id: Optional[str] = None,
     ) -> dict[str, Any]:
@@ -172,6 +173,7 @@ class ConversionIngestionService:
             idempotency_key=idempotency_key,
             import_batch_id=batch_id,
         )
+        event["buyer_verified"] = buyer_verified and bool(buyer_id_override)
         inserted = await self._insert_event(event)
         return {
             "accepted": True,
@@ -212,6 +214,7 @@ class ConversionIngestionService:
                     idempotency_key=None,
                     import_batch_id=batch_id,
                 )
+                event["buyer_verified"] = bool(buyer_id_override)
                 inserted = await self._insert_event(event)
                 if inserted:
                     rows_inserted += 1
@@ -288,7 +291,7 @@ class ConversionIngestionService:
             _coalesce_str(payload, ["is_retargeting", "retargeting", "reengagement"])
         )
 
-        event_ts = (
+        parsed_event_ts = (
             _parse_ts(
                 _coalesce_str(
                     payload,
@@ -303,8 +306,8 @@ class ConversionIngestionService:
                     ],
                 )
             )
-            or datetime.now(timezone.utc)
         )
+        event_ts = parsed_event_ts or datetime.now(timezone.utc)
         click_ts = _parse_ts(
             _coalesce_str(
                 payload,
@@ -353,6 +356,7 @@ class ConversionIngestionService:
             "is_retargeting": is_retargeting,
             "click_ts": click_ts,
             "event_ts": event_ts,
+            "event_time_inferred": parsed_event_ts is None,
             "latency_seconds": latency_seconds,
             "fraud_status": fraud_status,
             "raw_payload": json.dumps(payload),
@@ -447,11 +451,13 @@ class ConversionIngestionService:
                 fraud_status,
                 raw_payload,
                 import_batch_id,
+                event_time_inferred,
+                buyer_verified,
                 created_at,
                 updated_at
             ) VALUES (
                 %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s::jsonb, %s, NOW(), NOW()
+                %s::jsonb, %s, %s, %s, NOW(), NOW()
             )
             ON CONFLICT (source_type, event_id) DO NOTHING
         """
@@ -482,6 +488,8 @@ class ConversionIngestionService:
                 event["fraud_status"],
                 event["raw_payload"],
                 event["import_batch_id"],
+                event["event_time_inferred"],
+                event["buyer_verified"],
             ),
         )
         return int(rowcount or 0) > 0

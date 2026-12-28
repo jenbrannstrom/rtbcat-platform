@@ -34,7 +34,6 @@ from services.conversion_attribution_service import ConversionAttributionService
 from services.conversion_ingestion_service import ConversionIngestionService
 from services.conversion_normalizers import (
     normalize_adjust_payload,
-    normalize_appsflyer_payload,
     normalize_appsflyer_payload_with_diagnostics,
     normalize_branch_payload,
     normalize_generic_payload,
@@ -852,6 +851,24 @@ def _pixel_response(*, ingest_status: str) -> Response:
     )
 
 
+async def _verified_postback_buyer(request: Request, buyer_id: Optional[str], payload: dict) -> Optional[str]:
+    """Legacy unbound receipts remain diagnostic. Only a seat credential can bind a click."""
+    from services.agent_token_service import AGENT_IMPORT_SCOPE, AGENT_TOKEN_HEADER, AgentTokenService
+    from api.routers.agent import check_import_buyer
+
+    if AGENT_TOKEN_HEADER not in request.headers:
+        return None
+    context = await AgentTokenService().authenticate_request(request, required_scope=AGENT_IMPORT_SCOPE)
+    if not context or not context.token.buyer_id:
+        raise HTTPException(401, "Single-buyer upload credential required.")
+    target = context.token.buyer_id
+    await check_import_buyer(context, target)
+    claimed = [buyer_id, payload.get("buyer_id"), payload.get("buyer_account_id"), payload.get("seat_id")]
+    if any(value is not None and str(value).strip() not in ("", target) for value in claimed):
+        raise HTTPException(403, "Postback buyer does not match credential.")
+    return target
+
+
 async def _ingest_with_dlq(
     *,
     request: Request,
@@ -859,10 +876,15 @@ async def _ingest_with_dlq(
     payload: dict,
     buyer_id: Optional[str],
 ) -> ConversionIngestResponse:
+    verified = getattr(request.state, "verified_postback_buyer", None)
+    if not verified:
+        verified = await _verified_postback_buyer(request, buyer_id, payload)
+    buyer_id = verified or buyer_id
     service = ConversionIngestionService()
     idempotency_key = request.headers.get("X-Idempotency-Key")
     try:
         result = await service.ingest_provider_payload(
+            buyer_verified=bool(verified),
             source_type=source_type,
             payload=payload,
             buyer_id_override=buyer_id,
@@ -965,6 +987,10 @@ async def ingest_appsflyer_postback(
     _verify_webhook_secret("appsflyer", request, payload)
     _verify_webhook_signature("appsflyer", request, payload)
     _enforce_webhook_rate_limit("appsflyer", request)
+    verified = await _verified_postback_buyer(request, buyer_id, payload)
+    if verified:
+        request.state.verified_postback_buyer = verified
+        buyer_id = verified
 
     ingestion_service = ConversionIngestionService()
     raw_event_id = await ingestion_service.record_raw_event(

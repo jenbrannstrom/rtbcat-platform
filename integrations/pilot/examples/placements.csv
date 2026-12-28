@@ -1,0 +1,5 @@
+buyer_id,metric_date,billing_id,creative_id,publisher_id,inventory_type,property_id,placement_id,country,ad_format,requests,impressions,spend_micros,measured_impressions,invalid_impressions
+101,2025-02-10,301,hero,p1,app,com.demo,top,PHL,banner,6000,1000,20000000,900,90
+101,2025-02-10,301,hero,p1,app,com.demo,bottom,PHL,banner,1000,100,2000000,100,60
+101,2025-02-10,301,hero,p2,app,org.test,top,PHL,banner,1500,40,0,,
+101,2025-02-10,301,hero,p3,app,org.exclude,top,USA,banner,500,250,1000000,50,0

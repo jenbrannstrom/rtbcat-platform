@@ -86,6 +86,12 @@ jobs:
             tests/test_temp_public_ingress_guards.py \
             tests/test_source_logical_replication_setup.py \
             tests/test_writable_activation_guards.py \
+            tests/test_agent_optimization.py \
+            tests/test_pilot_access.py \
+            tests/test_pilot_cohorts.py \
+            tests/test_retention_service.py \
+            tests/test_pilot_upgrade.py \
+            tests/test_buyer_inventory.py \
             tests/test_agent_api.py \
             tests/test_agent_token_service.py \
             tests/test_agent_scope_and_seat_enforcement.py \

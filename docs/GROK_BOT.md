@@ -1,7 +1,7 @@
 # Connect Grok Bot to RTBcat
 
 RTBcat provides a standard MCP server and a buyer-scoped Agent API. Grok Bot can
-use its eight read tools for spend, creative evidence, data quality and publisher
+use its read tools for spend, creative evidence, data quality and publisher
 identity. This is a private connector setup, not a listing in Grok's app store.
 Other clients that support authenticated Streamable HTTP can use the same server.
 
@@ -66,7 +66,7 @@ file format. Supply `RTBCAT_AGENT_TOKEN` using Grok's secure environment injecti
 For a self-hosted deployment, also supply `RTBCAT_MCP_URL=https://YOUR_MCP_HOST/mcp`.
 The default URL is `https://mcp.rtb.cat/mcp`; access requires a valid RTBcat token.
 The bridge refuses redirects, requires verified HTTPS and ignores ambient proxies.
-It forwards only the eight explicitly allowed read tools and preserves their
+It forwards only the explicitly allowed read tools and preserves their
 schemas, structured evidence and pagination. Google credentials stay server-side.
 
 Grok's custom-connector controls vary by account and version. In the verified
@@ -76,8 +76,8 @@ capability is unavailable, use a client supporting the [HTTP configuration](MCP_
 
 ## 3. Validate and save the operating instructions
 
-Ask Grok to list the connector's tools: expect the eight names in
-[MCP_SERVER.md](MCP_SERVER.md#tools). Then call `rtbcat_list_buyers`; expect only the
+Follow the [buyer agent runbook](BUYER_AGENT.md). This bridge allows the 34 read tools in
+[MCP_SERVER.md](MCP_SERVER.md). Call `rtbcat_list_buyers` and verify the
 selected seats, with their currencies. A tool listing alone does not prove data
 access. Test publisher lookup with an accessible `buyer_id` and an actual app ID
 or domain, and inspect source URLs, `checked_at`, `partial` and truncation flags.

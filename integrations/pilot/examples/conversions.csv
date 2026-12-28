@@ -1,0 +1,2 @@
+buyer_id,event_id,event_ts,click_id,event_type,attribution_type
+101,order-1,2025-02-10T03:00:00Z,opaque-1,purchase,last_click
