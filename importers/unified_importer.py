@@ -80,13 +80,17 @@ class ImportBuyerScope:
 
 
 def is_web_lane_enabled(buyer_id: str = "") -> bool:
-    """Check if the web/domain lane is enabled globally and for a specific buyer."""
+    """Check if the web/domain lane is enabled globally and for a specific buyer.
+
+    Fail-closed: requires BOTH CATSCAN_WEB_LANE_ENABLED=true AND buyer_id in
+    non-empty CATSCAN_WEB_LANE_BUYERS.
+    """
     if os.getenv("CATSCAN_WEB_LANE_ENABLED", "").lower() not in ("1", "true", "yes"):
         return False
-    allowlist = os.getenv("CATSCAN_WEB_LANE_BUYERS", "")
+    allowlist = [b.strip() for b in os.getenv("CATSCAN_WEB_LANE_BUYERS", "").split(",") if b.strip()]
     if not allowlist:
-        return True  # global enabled, no per-buyer restriction
-    return buyer_id in [b.strip() for b in allowlist.split(",")]
+        return False
+    return bool(buyer_id) and buyer_id.strip() in allowlist
 
 
 def get_postgres_connection() -> Any:
@@ -171,11 +175,18 @@ def compute_row_hash(row_data: Dict, keys: List[str]) -> str:
 
 
 def _traffic_row_hash(row_data: Dict, keys: List[str]) -> str:
-    # Preserve existing replay keys for reports without a platform dimension.
-    platform = row_data.get("platform") or ""
-    if platform.strip().lower() not in ("", "unknown"):
-        keys = [*keys, "platform"]
-    return compute_row_hash(row_data, keys)
+    # Preserve existing replay keys for legacy reports while preventing collisions
+    # whenever platform, app_id, publisher_domain, creative_format, environment,
+    # or non-default source_report distinguish source rows.
+    extra_keys = list(keys)
+    for field_name in ("platform", "app_id", "app_name", "publisher_domain", "creative_format", "environment"):
+        val = str(row_data.get(field_name) or "").strip()
+        if val and val.lower() != "unknown" and field_name not in extra_keys:
+            extra_keys.append(field_name)
+    source_report = str(row_data.get("source_report") or "").strip()
+    if source_report and source_report not in ("performance_detail",) and "source_report" not in extra_keys:
+        extra_keys.append("source_report")
+    return compute_row_hash(row_data, extra_keys)
 
 
 def rtb_daily_conflict_target(cursor) -> str:
@@ -1011,6 +1022,14 @@ def import_to_rtb_bid_filtering(
     conn.commit()
 
     hash_keys = ["metric_date", "country", "filtering_reason", "creative_id", "bidder_id"]
+    if mapping.has_field("hour"):
+        hash_keys.append("hour")
+    if mapping.has_field("buyer_account_id"):
+        hash_keys.append("buyer_account_id")
+    if mapping.has_field("billing_id"):
+        hash_keys.append("billing_id")
+    if mapping.has_field("publisher_id"):
+        hash_keys.append("publisher_id")
     min_date, max_date = None, None
     observed_dates: set = set()
 
@@ -1058,8 +1077,11 @@ def import_to_rtb_bid_filtering(
 
                     row_data = {
                         "metric_date": metric_date,
+                        "hour": get_optional_int(row, mapping, "hour") if mapping.has_field("hour") else -1,
                         "country": get_value(row, mapping, "country", ""),
                         "buyer_account_id": get_value(row, mapping, "buyer_account_id", ""),
+                        "billing_id": get_value(row, mapping, "billing_id", ""),
+                        "publisher_id": get_value(row, mapping, "publisher_id", ""),
                         "filtering_reason": filtering_reason,
                         "creative_id": get_value(row, mapping, "creative_id", ""),
                         "bids": get_optional_int(row, mapping, "bids"),
@@ -1328,6 +1350,12 @@ def import_to_rtb_quality(
 
 def derive_inventory_type(row_data: dict) -> str:
     """Derive inventory_type from row signals when not explicitly provided."""
+    environment = str(row_data.get("environment") or "").strip().lower()
+    if environment == "web":
+        return "web"
+    if environment == "app":
+        return "app"
+
     app_id = row_data.get("app_id", "")
     app_name = row_data.get("app_name", "")
     domain = row_data.get("publisher_domain", "")
@@ -1415,26 +1443,22 @@ def import_to_web_domain_daily(
                         "billing_id": get_value(row, mapping, "billing_id", ""),
                         "publisher_id": get_value(row, mapping, "publisher_id", ""),
                         "publisher_domain": domain,
+                        "country": get_value(row, mapping, "country", ""),
+                        "creative_id": get_value(row, mapping, "creative_id", ""),
+                        "environment": get_value(row, mapping, "environment", ""),
                         "app_id": get_value(row, mapping, "app_id", ""),
                         "app_name": get_value(row, mapping, "app_name", ""),
-                        "reached_queries": parse_int(
-                            get_value(row, mapping, "reached_queries", "0")
-                        ),
-                        "impressions": parse_int(
-                            get_value(row, mapping, "impressions", "0")
-                        ),
+                        "reached_queries": get_optional_int(row, mapping, "reached_queries"),
+                        "impressions": get_optional_int(row, mapping, "impressions"),
                     }
 
-                    # Parse spend (convert to micros)
-                    row_data["spend_micros"] = spend_in_micros(row, mapping) or 0
+                    # Parse spend (preserve None when absent; never coerce missing spend to 0)
+                    row_data["spend_micros"] = spend_in_micros(row, mapping)
 
                     # Inventory type: explicit or derived
                     explicit_inv = get_value(row, mapping, "inventory_type", "")
                     if explicit_inv and explicit_inv in ("web", "app", "unknown"):
                         row_data["inventory_type"] = explicit_inv
-                    elif explicit_inv:
-                        # Explicit but invalid value — fall back to derivation
-                        row_data["inventory_type"] = derive_inventory_type(row_data)
                     else:
                         row_data["inventory_type"] = derive_inventory_type(row_data)
 
@@ -1445,12 +1469,22 @@ def import_to_web_domain_daily(
                     row_data["source_report"] = report_type or ""
                     row_data["import_batch_id"] = batch_id
 
-                    # Compute hash
+                    # Compute raw row hash (preserves creative_id/country before rollup)
                     hash_keys = [
                         "metric_date", "buyer_account_id", "billing_id",
-                        "publisher_domain",
+                        "country", "creative_id", "inventory_type", "publisher_domain",
                     ]
                     row_data["row_hash"] = compute_row_hash(row_data, hash_keys)
+
+                    if parquet_exporter:
+                        parquet_exporter.add_row(
+                            metric_date,
+                            {
+                                **row_data,
+                                "bidder_id": bidder_id,
+                                "report_type": row_data["source_report"],
+                            },
+                        )
 
                     all_rows.append(row_data)
 
@@ -1490,9 +1524,9 @@ def import_to_web_domain_daily(
         for rd in rolled_up:
             rows_to_insert.append((
                 rd["metric_date"], rd["buyer_account_id"], rd["billing_id"],
-                rd.get("publisher_id", ""), rd["publisher_domain"],
-                rd["inventory_type"], rd.get("impressions", 0),
-                rd.get("reached_queries", 0), rd.get("spend_micros", 0),
+                rd.get("publisher_id"), rd["publisher_domain"],
+                rd["inventory_type"], rd.get("impressions"),
+                rd.get("reached_queries"), rd.get("spend_micros"),
                 rd.get("source_report", ""), rd.get("row_hash", ""),
                 rd.get("import_batch_id", ""),
             ))
@@ -1569,10 +1603,15 @@ def unified_import(
     # Detect best report type
     report_type, target_table, missing_critical = detect_best_report_type(mapping)
 
-    # Filename-first routing for domain lane
-    if source_filename and "catscan-domains-" in os.path.basename(source_filename or "").lower():
+    # Filename-first routing for domain and standalone app lanes
+    base_name_lower = os.path.basename(source_filename or "").lower()
+    if source_filename and "catscan-domains-" in base_name_lower:
         report_type = "domains"
         target_table = "web_domain_daily"
+        missing_critical = [] if mapping.has_field("day") else ["day"]
+    elif source_filename and ("catscan-apps-" in base_name_lower or "catscan-app-" in base_name_lower):
+        report_type = "app_performance"
+        target_table = "rtb_daily"
         missing_critical = [] if mapping.has_field("day") else ["day"]
 
     result.report_type = report_type

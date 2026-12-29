@@ -90,17 +90,32 @@ async def _import_buyer_scope(user: User) -> ImportBuyerScope:
     return ImportBuyerScope.restricted(buyer_ids)
 
 
+def _intersect_import_scope(
+    buyer_scope: ImportBuyerScope,
+    buyer_id: Optional[str],
+) -> ImportBuyerScope:
+    """Intersect caller-derived buyer_scope with any resolved buyer_id (403 on empty)."""
+    if buyer_scope.allowed_buyer_ids is not None and not buyer_scope.allowed_buyer_ids:
+        raise HTTPException(
+            status_code=403,
+            detail="No authorized buyer accounts in import scope",
+        )
+    if buyer_id:
+        try:
+            buyer_scope.require_authorized(buyer_id)
+        except BuyerScopeViolation as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        return ImportBuyerScope.restricted([buyer_id])
+    return buyer_scope
+
+
 def _authorize_import_filename(
     filename: Optional[str],
     buyer_scope: ImportBuyerScope,
 ) -> Optional[str]:
     """Authorize a filename-derived buyer before creating import side effects."""
     buyer_id = parse_bidder_id_from_filename(filename or "")
-    if buyer_id:
-        try:
-            buyer_scope.require_authorized(buyer_id)
-        except BuyerScopeViolation as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
+    _intersect_import_scope(buyer_scope, buyer_id)
     return buyer_id
 
 
@@ -452,6 +467,7 @@ async def import_performance_csv(
 
     buyer_scope = await _import_buyer_scope(user)
     buyer_id = _authorize_import_filename(file.filename, buyer_scope)
+    effective_scope = _intersect_import_scope(buyer_scope, buyer_id)
     tmp_path = None
     run_id = str(uuid.uuid4())
     uploads_repo = UploadsRepository()
@@ -476,7 +492,7 @@ async def import_performance_csv(
         # Try flexible unified importer first - it auto-maps columns
         result = unified_import(
             tmp_path,
-            buyer_scope=buyer_scope,
+            buyer_scope=effective_scope,
             source_filename=file.filename,
         )
         file_size_bytes = os.path.getsize(tmp_path) if tmp_path and os.path.exists(tmp_path) else 0
