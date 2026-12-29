@@ -7,6 +7,11 @@ from services.agent_coverage import query
 
 PAGE = 50
 
+# Allow up to 3% variance above rtb_buyer_spend_daily to absorb Google
+# Authorized Buyers' 2-decimal CSV rounding difference between coarse daily
+# property reports (e.g. catscan-apps) and finer-grained bidsinauction rows.
+SPEND_RECONCILIATION_MAX_RATIO = 1.03
+
 EXCLUDED_PROPERTY_PLACEHOLDERS = (
     "",
     "__other__",
@@ -137,7 +142,7 @@ def delivery_v2(kind: str) -> str:
                AND f.non_null_spend_rows = f.total_scope_rows
                AND ps.excluded_unknown_spend IS NOT NULL
                AND b.canonical IS NOT NULL
-               AND (f.visible_plus_rem_spend + ps.excluded_unknown_spend) BETWEEN 0 AND b.canonical * 1.01
+               AND (f.visible_plus_rem_spend + ps.excluded_unknown_spend) BETWEEN 0 AND b.canonical * {SPEND_RECONCILIATION_MAX_RATIO}
               THEN f.spend_micros
               ELSE NULL
             END AS guarded_spend_micros
@@ -216,7 +221,7 @@ def evaluate_delivery_spend_guard(
                 and visible_plus_rem_spend is not None
                 and excluded_unknown is not None
                 and canonical is not None
-                and 0 <= (visible_plus_rem_spend + int(excluded_unknown)) <= canonical * 1.01
+                and 0 <= (visible_plus_rem_spend + int(excluded_unknown)) <= canonical * SPEND_RECONCILIATION_MAX_RATIO
             ):
                 guarded_spend = r.get("spend_micros")
             else:
@@ -250,7 +255,7 @@ def delivery(kind):
         SELECT metric_date,billing_id,{creative} creative_id,{pub} publisher_id,
           '{"web" if kind == "web" else "app"}' inventory_type,{prop} property_id,
           NULL::text placement_id,{country} country,{ad_format} ad_format,{size} creative_size,{app_name} app_name,NULL::bigint requests,
-          impressions,CASE WHEN allocated BETWEEN 0 AND canonical*1.01 THEN spend_micros END spend_micros,
+          impressions,CASE WHEN allocated BETWEEN 0 AND canonical*{SPEND_RECONCILIATION_MAX_RATIO} THEN spend_micros END spend_micros,
           NULL::bigint measured_impressions,NULL::bigint invalid_impressions,reached_queries
         FROM (SELECT r.*,sum(r.spend_micros) OVER (PARTITION BY metric_date) allocated FROM {table} r
               WHERE buyer_account_id=%s AND metric_date BETWEEN %s AND %s AND {condition}) d
