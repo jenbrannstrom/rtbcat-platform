@@ -6,6 +6,7 @@ SQL operations delegated to ThumbnailsRepository.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -13,11 +14,13 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass
+from http.client import HTTPException
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Optional
 from xml.etree import ElementTree
 
-from services.url_safety import is_safe_public_http_url
+from services.url_safety import UnsafePublicURL, is_safe_public_http_url, request_public_http_url
 from storage.postgres_repositories.thumbnails_repo import ThumbnailsRepository
 
 logger = logging.getLogger(__name__)
@@ -154,8 +157,10 @@ class ThumbnailsService:
             or raw_data.get("video_vast_xml")
         )
 
-        if not video_url and vast_xml:
-            video_url, parse_failed = self._extract_video_url_from_vast(vast_xml)
+        if vast_xml:
+            # videoUrl can point at an ad tag. Prefer playable inline media.
+            media_url, parse_failed = self._extract_video_url_from_vast(vast_xml)
+            video_url = media_url or video_url
         else:
             parse_failed = False
 
@@ -192,7 +197,7 @@ class ThumbnailsService:
 
         # Generate thumbnail
         thumb_path = self.thumbnails_dir / f"{creative_id}.jpg"
-        result = self._generate_thumbnail_ffmpeg(video_url, thumb_path)
+        result = await asyncio.to_thread(self._render_video, video_url, thumb_path)
 
         if result["success"]:
             # Update creative raw_data with local thumbnail path
@@ -231,14 +236,14 @@ class ThumbnailsService:
             )
 
     async def generate_batch(
-        self, limit: int = 50, force: bool = False
+        self, limit: int = 50, force: bool = False, buyer_id: Optional[str] = None
     ) -> list[ThumbnailResult]:
         """Generate thumbnails for multiple video creatives."""
         if not self.check_ffmpeg():
             return []
 
         creatives = await self.repo.get_pending_video_creatives(
-            limit=limit, include_failed=force
+            limit=limit, include_failed=force, buyer_id=buyer_id
         )
 
         results = []
@@ -248,10 +253,40 @@ class ThumbnailsService:
 
         return results
 
+    def _render_video(self, video_url: str, output_path: Path) -> dict:
+        """Resolve at most one VAST document. Never follow impression or tracking URLs."""
+        try:
+            for attempt in range(2):
+                response = request_public_http_url(
+                    video_url, timeout=8, max_redirects=3, max_response_bytes=32 * 1024 * 1024
+                )
+                if response.status != 200:
+                    return {"success": False, "error_reason": "network_error"}
+                body = response.body
+                if not body.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<"):
+                    # Use a seekable file for MP4s with the index at the end.
+                    with NamedTemporaryFile(dir=output_path.parent) as media:
+                        media.write(body)
+                        media.flush()
+                        return self._generate_thumbnail_ffmpeg(media.name, output_path)
+                if attempt or len(body) > 1024 * 1024:
+                    return {"success": False, "error_reason": "parse_vast_failed"}
+                media_url, malformed = self._extract_video_url_from_vast(body.decode("utf-8-sig"))
+                if malformed or not media_url:
+                    return {"success": False, "error_reason": "parse_vast_failed" if malformed else "no_url"}
+                video_url = media_url
+        except UnsafePublicURL:
+            return {"success": False, "error_reason": "unsafe_video_url"}
+        except TimeoutError:
+            return {"success": False, "error_reason": "timeout"}
+        except (OSError, HTTPException, ValueError):
+            return {"success": False, "error_reason": "network_error"}
+        return {"success": False, "error_reason": "parse_vast_failed"}
+
     def _generate_thumbnail_ffmpeg(
-        self, video_url: str, output_path: Path, timeout: int = 15
+        self, media_path: str, output_path: Path, timeout: int = 15
     ) -> dict:
-        """Generate thumbnail from video URL using ffmpeg."""
+        """Decode a local video file without network protocols."""
         ffmpeg_path = self._get_ffmpeg_path()
         if not ffmpeg_path:
             return {"success": False, "error_reason": "ffmpeg_not_found"}
@@ -260,7 +295,9 @@ class ThumbnailsService:
             cmd = [
                 ffmpeg_path,
                 "-y",  # Overwrite output
-                "-i", video_url,
+                "-protocol_whitelist", "file",
+                "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,flv,avi,mpegts,mpeg",
+                "-i", media_path,
                 "-ss", "00:00:01",  # Seek to 1 second
                 "-frames:v", "1",  # Extract 1 frame
                 "-q:v", "2",  # High quality
@@ -297,17 +334,20 @@ class ThumbnailsService:
         parse_failed = False
         try:
             root = ElementTree.fromstring(vast_xml)
-            # Try common VAST paths
-            for path in [
-                ".//MediaFile",
-                ".//MediaFiles/MediaFile",
-                ".//Creative/Linear/MediaFiles/MediaFile",
-            ]:
-                media_files = root.findall(path)
-                for mf in media_files:
-                    url = mf.text.strip() if mf.text else None
-                    if url and url.startswith("http"):
-                        return url, False
+            fallback = None
+            for media in root.iter():
+                if media.tag.split("}")[-1] != "MediaFile":
+                    continue
+                url = (media.text or "").strip()
+                mime = media.get("type", "").lower()
+                if not url.startswith(("http://", "https://")):
+                    continue
+                if mime and not mime.startswith("video/"):
+                    continue
+                if mime == "video/mp4" or re.search(r"\.mp4(?:[?#]|$)", url, re.I):
+                    return url, False
+                fallback = fallback or url
+            return fallback, False
         except Exception:
             logger.debug(
                 "Failed to parse VAST XML for media extraction; falling back to regex scan",

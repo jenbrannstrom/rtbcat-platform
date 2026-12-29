@@ -71,8 +71,8 @@ export function AnchoredPopover({
       });
     } else {
       setStyle({
-        right: Math.max(MARGIN_PX, window.innerWidth - rect.right),
-        top: Math.min(rect.bottom + MARGIN_PX / 2, maxTop),
+        left: Math.min(Math.max(MARGIN_PX, rect.right - width), maxLeft),
+        top: Math.min(Math.max(MARGIN_PX, rect.bottom + MARGIN_PX / 2), maxTop),
       });
     }
   }, [anchorRef, placement]);

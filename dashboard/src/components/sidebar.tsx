@@ -464,7 +464,7 @@ export function Sidebar() {
       onClose={closeSeatMenu}
       placement={collapsed ? "right-start" : "bottom-end"}
       label={t.navigation.switchSeat}
-      className="w-64 max-h-80 overflow-y-auto py-1"
+      className="w-64 max-w-[calc(100vw-16px)] max-h-[min(24rem,calc(100dvh-16px))] overflow-y-auto overscroll-contain py-1"
     >
       {canViewAllSeats && (
         <button

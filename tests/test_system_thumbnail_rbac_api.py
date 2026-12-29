@@ -111,3 +111,21 @@ def test_extract_html_forbidden_without_seat_admin(
 
     assert response.status_code == 403
     assert "admin access" in response.json()["detail"].lower()
+
+
+def test_batch_respects_admin_seat_on_retries(monkeypatch):
+    from unittest.mock import AsyncMock
+    from api import dependencies
+
+    async def admin():
+        return User(id="admin-1", email="admin@example.com", role="read")
+
+    monkeypatch.setattr(dependencies, "get_admin_buyer_ids", AsyncMock(return_value=["allowed"]))
+    batch = AsyncMock(return_value=[])
+    monkeypatch.setattr(_StubThumbnailsService, "generate_batch", batch)
+    client = _build_client(monkeypatch, admin)
+    path = "/api/thumbnails/generate-batch"
+    assert client.post(path, json={"seat_id": "other", "force": True}).status_code == 403
+    batch.assert_not_awaited()
+    assert client.post(path, json={"seat_id": "allowed", "force": True}).status_code == 200
+    batch.assert_awaited_once_with(limit=50, force=True, buyer_id="allowed")

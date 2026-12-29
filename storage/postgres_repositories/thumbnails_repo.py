@@ -159,37 +159,26 @@ class ThumbnailsRepository:
         return {row["status"]: row["count"] for row in rows}
 
     async def get_pending_video_creatives(
-        self, limit: int = 50, include_failed: bool = False
+        self, limit: int = 50, include_failed: bool = False, buyer_id: Optional[str] = None
     ) -> list[dict[str, Any]]:
-        """Get video creatives that need thumbnail generation."""
-        if include_failed:
-            return await pg_query(
-                """
-                SELECT c.id, c.raw_data
-                FROM creatives c
-                LEFT JOIN thumbnail_status ts ON c.id = ts.creative_id
-                WHERE c.format = 'VIDEO'
-                AND (
-                    ts.status IS NULL
-                    OR (
-                        ts.status = 'failed'
-                        AND (ts.next_retry_at IS NULL OR ts.next_retry_at <= CURRENT_TIMESTAMP)
-                    )
-                )
-                LIMIT %s
-                """,
-                (limit,),
-            )
+        """Limit the queue to the authorized buyer before applying the batch size."""
         return await pg_query(
             """
-            SELECT c.id, c.raw_data
+            SELECT c.id
             FROM creatives c
             LEFT JOIN thumbnail_status ts ON c.id = ts.creative_id
             WHERE c.format = 'VIDEO'
-            AND (ts.status IS NULL OR ts.status = 'pending')
+              AND (%s::text IS NULL OR c.buyer_id = %s)
+              AND (
+                  ts.status IS NULL OR ts.status = 'pending'
+                  OR (%s AND ts.status = 'failed'
+                      AND (ts.next_retry_at IS NULL OR ts.next_retry_at <= CURRENT_TIMESTAMP))
+              )
+            ORDER BY CASE WHEN ts.status = 'failed' THEN 0 ELSE 1 END,
+                     ts.attempted_at ASC NULLS FIRST, c.id
             LIMIT %s
             """,
-            (limit,),
+            (buyer_id, buyer_id, include_failed, limit),
         )
 
     async def get_thumbnail_failure_metrics(self) -> list[dict[str, Any]]:

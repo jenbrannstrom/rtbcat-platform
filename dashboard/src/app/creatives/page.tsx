@@ -123,23 +123,28 @@ function ThumbnailGenerationBanner({ buyerId }: { buyerId?: string | null }) {
   const emptyBatchCount = useRef(0);
 
   useEffect(() => {
-    // Keep ref in sync so mutation callbacks always read the latest value.
     autoGenerateRef.current = autoGenerate;
+    return () => {
+      autoGenerateRef.current = false;
+    };
   }, [autoGenerate]);
 
   const generateMutation = useMutation({
     mutationFn: (params: { force?: boolean; limit?: number }) =>
-      generateThumbnailsBatch(params),
+      generateThumbnailsBatch({ ...params, seat_id: buyerId ?? undefined }),
     onSuccess: (data) => {
       // Only refresh the progress bar during auto-generation (not the heavy creatives query)
       queryClient.invalidateQueries({ queryKey: ["thumbnailStatus"] });
 
-      if (!autoGenerateRef.current) return;
+      if (!autoGenerateRef.current) {
+        queryClient.invalidateQueries({ queryKey: ["creatives"] });
+        return;
+      }
 
       if (data.total_processed > 0) {
         emptyBatchCount.current = 0;
         setTimeout(() => {
-          generateMutation.mutate({ limit: 10 });
+          if (autoGenerateRef.current) generateMutation.mutate({ limit: 10 });
         }, 500);
       } else {
         // A batch may return 0 temporarily (race with status reset, etc).
@@ -147,7 +152,7 @@ function ThumbnailGenerationBanner({ buyerId }: { buyerId?: string | null }) {
         emptyBatchCount.current += 1;
         if (emptyBatchCount.current < 3) {
           setTimeout(() => {
-            generateMutation.mutate({ limit: 10 });
+            if (autoGenerateRef.current) generateMutation.mutate({ limit: 10 });
           }, 1000);
         } else {
           emptyBatchCount.current = 0;
@@ -213,6 +218,7 @@ function ThumbnailGenerationBanner({ buyerId }: { buyerId?: string | null }) {
                   queryClient.invalidateQueries({ queryKey: ["creatives"] });
                 } else {
                   // Start auto-generate
+                  autoGenerateRef.current = true;
                   setAutoGenerate(true);
                   emptyBatchCount.current = 0;
                   generateMutation.mutate({ limit: 10 });
@@ -238,7 +244,7 @@ function ThumbnailGenerationBanner({ buyerId }: { buyerId?: string | null }) {
               )}
             </button>
           )}
-          {hasFailed && !isGenerating && (
+          {hasFailed && !isGenerating && !autoGenerate && (
             <button
               onClick={() => generateMutation.mutate({ force: true, limit: 10 })}
               className="flex items-center gap-2 px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded-lg text-sm transition"
@@ -255,6 +261,10 @@ function ThumbnailGenerationBanner({ buyerId }: { buyerId?: string | null }) {
           )}
         </div>
       </div>
+
+      {generateMutation.isError && (
+        <p role="alert" className="mt-2 text-sm text-red-600">{generateMutation.error.message}</p>
+      )}
 
       {/* Progress bar */}
       {status.total_videos > 0 && (
@@ -622,7 +632,7 @@ function CreativesContent() {
   return (
     <div className="p-6">
       {/* Thumbnail Generation Banner - shows when videos need thumbnails */}
-      <ThumbnailGenerationBanner buyerId={selectedSeatId} />
+      <ThumbnailGenerationBanner key={selectedSeatId ?? "all"} buyerId={selectedSeatId} />
 
       {/* Compact Header with Filters */}
       <div className="mb-4 flex flex-wrap items-center gap-4">

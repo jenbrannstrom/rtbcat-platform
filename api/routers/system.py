@@ -23,6 +23,7 @@ from api.dependencies import (
     require_admin,
     require_buyer_access,
     require_seat_admin_or_sudo,
+    resolve_admin_buyer_id,
     resolve_buyer_id,
 )
 from services.auth_service import User
@@ -856,7 +857,10 @@ async def generate_batch_thumbnails(
     if not service.check_ffmpeg():
         raise HTTPException(status_code=503, detail="ffmpeg not installed on server")
 
-    batch_results = await service.generate_batch(limit=request.limit, force=request.force)
+    buyer_id = await resolve_admin_buyer_id(request.seat_id, user=_user)
+    batch_results = await service.generate_batch(
+        limit=request.limit, force=request.force, buyer_id=buyer_id
+    )
 
     results = []
     success_count = 0
