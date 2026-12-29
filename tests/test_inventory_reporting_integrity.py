@@ -489,3 +489,23 @@ def test_published_revision_source_sql_and_parquet_schemas():
         bf_schema = pp._parquet_schema_for_table("rtb_bid_filtering")
         assert "hour" in bf_schema.names
         assert "revision_id" in bf_schema.names
+
+
+def test_rtb_precompute_app_size_guard_and_multi_id_disambiguation():
+    """rtb_precompute must guard rtb_app_size_daily against NULL creative_format
+    and unknown creative_size, and disambiguate multi-ID app names so app_id is
+    preserved instead of collapsed to NULL.
+    """
+    src = Path(__file__).resolve().parents[1] / "services" / "rtb_precompute.py"
+    text = src.read_text(encoding="utf-8")
+
+    # Placeholder creative_size ('unknown') from daily app CSVs must be excluded
+    assert "LOWER(TRIM(creative_size)) NOT IN ('', 'unknown', '(unknown)', '(not set)')" in text
+    # creative_format is part of rtb_app_size_daily PK (NOT NULL)
+    assert "COALESCE(NULLIF(TRIM(creative_format), ''), 'unknown') AS creative_format" in text
+    # Placeholder creative_id ('unknown') must be excluded from rtb_app_creative_daily
+    assert "LOWER(TRIM(creative_id)) NOT IN ('', 'unknown', '(unknown)', '(not set)')" in text
+    # '(unknown)' app names must fall back to app_id and multi-ID names disambiguated
+    assert "IN ('', 'unknown', '(unknown)', '(not set)')" in text
+    assert "WHEN c._id_cnt > 1 AND NULLIF(TRIM(r.app_id), '') IS NOT NULL" in text
+    assert "CONCAT(TRIM(r.app_name), ' (', TRIM(r.app_id), ')')" in text
