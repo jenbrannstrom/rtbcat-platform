@@ -14,6 +14,7 @@ from . import __version__
 from .client import AgentAPIClient
 from .config import MCPConfig
 from .guidance import SERVER_INSTRUCTIONS, register_guidance
+from .oauth import MCPOAuthHandler
 from .ratelimit import TokenBucketRateLimiter
 from .tools import (
     register_asset_tools,
@@ -61,11 +62,13 @@ class MCPApplication:
         mcp_server: MCPServer,
         mcp_app: Any,
         runtime: ToolRuntime,
+        oauth: MCPOAuthHandler | None = None,
     ) -> None:
         self.enabled = enabled
         self.mcp_server = mcp_server
         self.mcp_app = mcp_app
         self.runtime = runtime
+        self.oauth = oauth
 
     async def __call__(
         self,
@@ -79,32 +82,62 @@ class MCPApplication:
 
         path = scope.get("path", "")
         if path == "/health":
-            await _json_response(send, 200, {"enabled": self.enabled})
+            await _send_json(send, 200, {"enabled": self.enabled})
             return
-        if (path == "/mcp" or path.startswith("/mcp/")) and not self.enabled:
-            await _json_response(
-                send,
-                503,
-                {"detail": "MCP server disabled by CATSCAN_MCP_ENABLED."},
-            )
-            return
+        if self.oauth is not None and self.enabled:
+            if await self.oauth.handle(scope, receive, send):
+                return
+        if path == "/mcp" or path.startswith("/mcp/"):
+            if not self.enabled:
+                await _send_json(
+                    send,
+                    503,
+                    {"detail": "MCP server disabled by CATSCAN_MCP_ENABLED."},
+                )
+                return
+            if self.oauth is not None and not _has_bearer_header(scope):
+                await _send_json(
+                    send,
+                    401,
+                    {
+                        "error": "unauthorized",
+                        "error_description": "Bearer token required.",
+                    },
+                    extra_headers=[
+                        (b"www-authenticate", self.oauth.www_authenticate_header()),
+                    ],
+                )
+                return
         await self.mcp_app(scope, receive, send)
 
 
-async def _json_response(
+def _has_bearer_header(scope: dict[str, Any]) -> bool:
+    for raw_key, raw_value in scope.get("headers", []):
+        if raw_key.lower() == b"authorization":
+            value = raw_value.decode("latin1").strip()
+            return value.lower().startswith("bearer ") and len(value) > 7
+    return False
+
+
+async def _send_json(
     send: ASGISend,
     status_code: int,
     payload: dict[str, Any],
+    *,
+    extra_headers: list[tuple[bytes, bytes]] | None = None,
 ) -> None:
     body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    headers: list[tuple[bytes, bytes]] = [
+        (b"content-type", b"application/json"),
+        (b"content-length", str(len(body)).encode("ascii")),
+    ]
+    if extra_headers:
+        headers.extend(extra_headers)
     await send(
         {
             "type": "http.response.start",
             "status": status_code,
-            "headers": [
-                (b"content-type", b"application/json"),
-                (b"content-length", str(len(body)).encode("ascii")),
-            ],
+            "headers": headers,
         }
     )
     await send({"type": "http.response.body", "body": body})
@@ -153,11 +186,20 @@ def create_app(
         stateless_http=True,
         host="0.0.0.0",
     )
+    oauth = (
+        MCPOAuthHandler(
+            public_base_url=config.public_base_url,
+            api_client=api_client,
+        )
+        if config.oauth_enabled
+        else None
+    )
     return MCPApplication(
         enabled=config.enabled,
         mcp_server=server,
         mcp_app=streamable_app,
         runtime=runtime,
+        oauth=oauth,
     )
 
 
