@@ -266,3 +266,20 @@ def preferred_bidstream(source: str) -> str:
         WHERE report_type IN ('rtb_bidstream_publisher', 'rtb_bidstream_geo')
         QUALIFY RANK() OVER (PARTITION BY buyer_account_id, metric_date
             ORDER BY IF(report_type = 'rtb_bidstream_publisher', 0, 1)) = 1)"""
+
+
+def published_revision_source(table_ref: str, *, buyer_clause: str = "", dates: bool = False) -> str:
+    """Return a BigQuery subquery restricted strictly to @published_revisions.
+
+    Each element of @published_revisions is a STRUCT<buyer_account_id STRING,
+    source_report STRING, metric_date DATE, revision_id STRING> exported from
+    PostgreSQL's published_report_revisions table.
+    """
+    window = "IN UNNEST(@dates)" if dates else "BETWEEN @start_date AND @end_date"
+    return f"""(SELECT raw.* FROM `{table_ref}` raw
+        JOIN UNNEST(@published_revisions) pub
+          ON raw.buyer_account_id = pub.buyer_account_id
+         AND raw.report_type = pub.source_report
+         AND raw.metric_date = pub.metric_date
+         AND raw.revision_id = pub.revision_id
+        WHERE raw.metric_date {window}{buyer_clause})"""

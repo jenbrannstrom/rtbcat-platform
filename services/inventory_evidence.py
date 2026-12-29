@@ -1,9 +1,21 @@
 """Read-only supply analysis. Each query uses a single, explicit delivery grain."""
 
+import os
+from typing import Any, Mapping, Optional, Sequence
 from fastapi import HTTPException
 from services.agent_coverage import query
 
 PAGE = 50
+
+EXCLUDED_PROPERTY_PLACEHOLDERS = (
+    "",
+    "__other__",
+    "__no_domain__",
+    "unknown",
+    "(unknown)",
+    "(not set)",
+    "-",
+)
 
 # Never join parallel supply reports or treat an app ID as an ad slot.
 SOURCES = {
@@ -32,6 +44,190 @@ SOURCES = {
     ),
 }
 
+SOURCES_V2 = {
+    "app": ("rtb_app_daily_v2", "app_id", "publisher_id", "NULL::text", "FALSE", "true"),
+    "app_creative": (
+        "rtb_app_creative_daily_v2",
+        "app_id",
+        "NULL::text",
+        "creative_id",
+        "FALSE",
+        "true",
+    ),
+    "app_country": (
+        "rtb_app_country_daily_v2",
+        "app_id",
+        "NULL::text",
+        "NULL::text",
+        "FALSE",
+        "true",
+    ),
+    "app_size": (
+        "rtb_app_size_daily_v2",
+        "app_id",
+        "NULL::text",
+        "NULL::text",
+        "FALSE",
+        "true",
+    ),
+    "web": (
+        "web_domain_daily_v2",
+        "publisher_domain",
+        "publisher_id",
+        "NULL::text",
+        "r.is_remainder",
+        "inventory_type='web'",
+    ),
+    "web_country": (
+        "web_domain_country_daily_v2",
+        "publisher_domain",
+        "publisher_id",
+        "NULL::text",
+        "r.is_remainder",
+        "inventory_type='web'",
+    ),
+}
+
+
+def _inventory_v2_enabled() -> bool:
+    return os.getenv("CATSCAN_INVENTORY_V2_ENABLED", "").strip().lower() in ("1", "true", "yes")
+
+
+def delivery_v2(kind: str) -> str:
+    """Build guarded _v2 delivery SQL with independent delivery (pd) and spend (ps) publication joins."""
+    table, prop, pub, creative, remainder_expr, condition = SOURCES_V2[kind]
+    country = "country" if kind in ("app_country", "web_country") else "NULL::text"
+    ad_format = (
+        "creative_format" if kind in ("app_size", "app_creative") else "NULL::text"
+    )
+    size = "creative_size" if kind in ("app_size", "app_creative") else "NULL::text"
+    app_name = "app_name" if not kind.startswith("web") else "NULL::text"
+    inv_type = "web" if kind.startswith("web") else "app"
+    placeholders = ",".join(f"'{p}'" for p in EXCLUDED_PROPERTY_PLACEHOLDERS)
+    return f"""
+        WITH normalized AS (
+          SELECT r.metric_date, r.buyer_account_id, r.billing_id,
+            {creative} AS creative_id, {pub} AS publisher_id,
+            '{inv_type}'::text AS inventory_type,
+            r.{prop} AS property_id,
+            {country} AS country, {ad_format} AS ad_format, {size} AS creative_size, {app_name} AS app_name,
+            {remainder_expr} AS is_remainder,
+            r.impressions, r.reached_queries, r.spend_micros,
+            r.source_report, r.revision_id,
+            COALESCE(r.spend_source_report, r.source_report) AS effective_spend_source,
+            COALESCE(r.spend_revision_id, r.revision_id) AS effective_spend_revision
+          FROM {table} r
+          WHERE r.buyer_account_id=%s AND r.metric_date BETWEEN %s AND %s AND {condition}
+        ), canonical_spend AS (
+          SELECT buyer_account_id, metric_date, sum(spend_micros) AS canonical
+          FROM rtb_buyer_spend_daily
+          WHERE buyer_account_id=%s AND metric_date BETWEEN %s AND %s
+          GROUP BY 1, 2
+        ), full_scope AS (
+          SELECT n.*,
+            COUNT(n.spend_micros) OVER (PARTITION BY n.buyer_account_id, n.metric_date) AS non_null_spend_rows,
+            COUNT(*) OVER (PARTITION BY n.buyer_account_id, n.metric_date) AS total_scope_rows,
+            SUM(n.spend_micros) OVER (PARTITION BY n.buyer_account_id, n.metric_date) AS visible_plus_rem_spend
+          FROM normalized n
+        ), guarded AS (
+          SELECT f.*,
+            (pd.revision_id IS NOT NULL) AS delivery_published,
+            CASE
+              WHEN ps.revision_id IS NOT NULL
+               AND f.non_null_spend_rows = f.total_scope_rows
+               AND ps.excluded_unknown_spend IS NOT NULL
+               AND b.canonical IS NOT NULL
+               AND (f.visible_plus_rem_spend + ps.excluded_unknown_spend) BETWEEN 0 AND b.canonical * 1.01
+              THEN f.spend_micros
+              ELSE NULL
+            END AS guarded_spend_micros
+          FROM full_scope f
+          LEFT JOIN canonical_spend b
+            ON b.buyer_account_id = f.buyer_account_id AND b.metric_date = f.metric_date
+          LEFT JOIN published_report_revisions pd
+            ON pd.buyer_account_id = f.buyer_account_id
+           AND pd.source_report = f.source_report
+           AND pd.metric_date = f.metric_date
+           AND pd.revision_id = f.revision_id
+          LEFT JOIN published_report_revisions ps
+            ON ps.buyer_account_id = f.buyer_account_id
+           AND ps.source_report = f.effective_spend_source
+           AND ps.metric_date = f.metric_date
+           AND ps.revision_id = f.effective_spend_revision
+        )
+        SELECT metric_date, billing_id, creative_id, publisher_id,
+          inventory_type, property_id,
+          NULL::text AS placement_id, country, ad_format, creative_size, app_name,
+          NULL::bigint AS requests,
+          impressions, guarded_spend_micros AS spend_micros,
+          NULL::bigint AS measured_impressions, NULL::bigint AS invalid_impressions,
+          reached_queries
+        FROM guarded
+        WHERE delivery_published
+          AND NOT is_remainder
+          AND lower(trim(property_id)) NOT IN ({placeholders})"""
+
+
+def evaluate_delivery_spend_guard(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    published: Mapping[tuple[str, str, str], Mapping[str, Any]],
+    canonical_spend: Mapping[tuple[str, str], Optional[int]],
+) -> list[dict[str, Any]]:
+    """Pure-Python reference evaluator for the §3.4 independent delivery & spend guard.
+
+    Used by offline regression tests to verify all 10 boundary cases without a live DB.
+    """
+    by_buyer_day: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+    for row in rows:
+        key = (str(row["buyer_account_id"]), str(row["metric_date"]))
+        by_buyer_day.setdefault(key, []).append(row)
+
+    out: list[dict[str, Any]] = []
+    for (buyer, day), scope_rows in by_buyer_day.items():
+        total_scope_rows = len(scope_rows)
+        non_null_spend_rows = sum(1 for r in scope_rows if r.get("spend_micros") is not None)
+        visible_plus_rem_spend = (
+            sum(int(r["spend_micros"]) for r in scope_rows)
+            if non_null_spend_rows == total_scope_rows
+            else None
+        )
+        canonical = canonical_spend.get((buyer, day))
+
+        for r in scope_rows:
+            deliv_pub = published.get((buyer, str(r["source_report"]), day))
+            delivery_published = bool(deliv_pub and deliv_pub.get("revision_id") == r["revision_id"])
+            if not delivery_published:
+                continue
+            if r.get("is_remainder"):
+                continue
+            prop = str(r.get("property_id") or "").strip().lower()
+            if prop in EXCLUDED_PROPERTY_PLACEHOLDERS:
+                continue
+
+            eff_spend_src = str(r.get("spend_source_report") or r["source_report"])
+            eff_spend_rev = str(r.get("spend_revision_id") or r["revision_id"])
+            spend_pub = published.get((buyer, eff_spend_src, day))
+            spend_published = bool(spend_pub and spend_pub.get("revision_id") == eff_spend_rev)
+            excluded_unknown = spend_pub.get("excluded_unknown_spend") if spend_pub else None
+
+            if (
+                spend_published
+                and visible_plus_rem_spend is not None
+                and excluded_unknown is not None
+                and canonical is not None
+                and 0 <= (visible_plus_rem_spend + int(excluded_unknown)) <= canonical * 1.01
+            ):
+                guarded_spend = r.get("spend_micros")
+            else:
+                guarded_spend = None
+
+            item = dict(r)
+            item["spend_micros"] = guarded_spend
+            out.append(item)
+
+    return out
+
 
 def delivery(kind):
     if kind == "placement":
@@ -40,6 +236,8 @@ def delivery(kind):
             placement_id,country,ad_format,NULL::text creative_size,NULL::text app_name,requests,impressions,spend_micros,measured_impressions,
             invalid_impressions,NULL::bigint reached_queries FROM buyer_placement_daily
           WHERE buyer_id=%s AND metric_date BETWEEN %s AND %s"""
+    if _inventory_v2_enabled() and kind in SOURCES_V2:
+        return delivery_v2(kind)
     table, prop, pub, creative, condition = SOURCES[kind]
     country = "country" if kind == "app_country" else "NULL::text"
     ad_format = (
@@ -47,6 +245,7 @@ def delivery(kind):
     )
     size = "creative_size" if kind in ("app_size", "app_creative") else "NULL::text"
     app_name = "app_name" if kind != "web" else "NULL::text"
+    placeholders = ",".join(f"'{p}'" for p in EXCLUDED_PROPERTY_PLACEHOLDERS)
     return f"""
         SELECT metric_date,billing_id,{creative} creative_id,{pub} publisher_id,
           '{"web" if kind == "web" else "app"}' inventory_type,{prop} property_id,
@@ -57,7 +256,7 @@ def delivery(kind):
               WHERE buyer_account_id=%s AND metric_date BETWEEN %s AND %s AND {condition}) d
         LEFT JOIN (SELECT metric_date,sum(spend_micros) canonical FROM rtb_buyer_spend_daily
               WHERE buyer_account_id=%s AND metric_date BETWEEN %s AND %s GROUP BY 1) b USING(metric_date)
-        WHERE lower(trim({prop})) NOT IN ('','unknown','(unknown)','(not set)','-')"""
+        WHERE lower(trim({prop})) NOT IN ({placeholders})"""
 
 
 def quality(row):

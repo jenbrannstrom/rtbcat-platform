@@ -128,9 +128,12 @@ COLUMN_SYNONYMS: Dict[str, List[str]] = {
         "clicks", "#clicks", "click", "taps", "interactions"
     ],
     "spend": [
-        "spend", "#spend", "cost", "revenue", "spend (bidder currency)",
+        "spend", "#spend", "cost", "revenue",
         "spend (buyer currency)", "spend_buyer_currency", "spend_micros",
         "total spend", "amount"
+    ],
+    "spend_bidder_currency": [
+        "spend (bidder currency)", "spend_bidder_currency", "#spend (bidder currency)"
     ],
 
     # Video metrics
@@ -206,14 +209,22 @@ class MappingResult:
         return db_field in self.mapped
 
 
-def canonical_source_report(mapping: MappingResult, report_type: str) -> str:
-    """Identify the one Google report shape authoritative for buyer spend.
+def canonical_source_report(
+    mapping: MappingResult,
+    report_type: str,
+    *,
+    expected_source_report: Optional[str] = None,
+) -> str:
+    """Identify the authoritative source_report tag for a CSV layout.
 
-    Authorized Buyers sends multiple performance reports containing Spend. The
-    billing/quality report is a dimensional subset and must not be added to the
-    buyer-level auction report. Tag only the latter as ``buyer_spend`` so the
-    finance precompute has one unambiguous source per buyer/day.
+    - An explicit expected_source_report from a verified definition takes priority
+      (preventing standalone app_* or web_domains* exports from displacing Q/S).
+    - Authorized Buyers sends multiple performance reports containing Spend.
+      Tag only the buyer-level auction report (buyer_account_id + bids_in_auction
+      + spend) as ``buyer_spend`` so finance precompute has one unambiguous source.
     """
+    if expected_source_report:
+        return expected_source_report
     if (
         report_type == "performance_detail"
         and mapping.has_field("publisher_domain")

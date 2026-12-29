@@ -1387,44 +1387,14 @@ def import_to_catscan(filepath: Path) -> CatscanImportResult:
             columns_found=columns_str,
             file_size_bytes=file_size,
         )
-    except ImportError:
-        # Fall back to HTTP API if running standalone
-        import requests
-        try:
-            with open(filepath, 'rb') as f:
-                response = requests.post(
-                    'http://localhost:8000/performance/import-csv',
-                    files={'file': (filepath.name, f, 'text/csv')}
-                )
-            if response.status_code == 200:
-                data = response.json()
-                rows_imported = int(data.get("rows_imported", 0) or 0)
-                rows_duplicate = int(data.get("rows_duplicate", 0) or 0)
-                rows_read = int(
-                    data.get("rows_read", rows_imported + rows_duplicate) or 0
-                )
-                print(f"  Imported: {rows_imported} rows")
-                return CatscanImportResult(
-                    success=True,
-                    report_type="api_import",
-                    rows_imported=rows_imported,
-                    rows_duplicate=rows_duplicate,
-                    rows_read=rows_read,
-                    batch_id=data.get("batch_id", ""),
-                    file_size_bytes=file_size,
-                )
-            else:
-                print(f"  Import failed: {response.text}")
-                return CatscanImportResult(
-                    report_type="api_import", error=response.text,
-                    file_size_bytes=file_size,
-                )
-        except requests.exceptions.ConnectionError:
-            print(f"  Warning: Cat-Scan API not running. File saved to {filepath}")
-            return CatscanImportResult(
-                report_type="api_import", error="API not running",
-                file_size_bytes=file_size,
-            )
+    except ImportError as e:
+        # Fail closed: never fall back to an unauthenticated localhost HTTP import endpoint.
+        print(f"  Import failed: direct unified importer unavailable ({e})")
+        return CatscanImportResult(
+            report_type="import_error",
+            error=f"Direct importer unavailable (HTTP fallback disabled): {e}",
+            file_size_bytes=file_size,
+        )
     except Exception as e:
         print(f"  Import error: {e}")
         return CatscanImportResult(

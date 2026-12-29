@@ -301,10 +301,10 @@ async def test_buyer_allowlist_skip():
         assert is_web_lane_enabled("allowed-2") is True
         assert is_web_lane_enabled("not-allowed") is False
 
-    # --- Global enabled, no buyer restriction ---
+    # --- Global enabled, empty buyer allowlist -> fail closed ---
     with patch.dict(os.environ, {"CATSCAN_WEB_LANE_ENABLED": "true"}, clear=False):
         os.environ.pop("CATSCAN_WEB_LANE_BUYERS", None)
-        assert is_web_lane_enabled("any-buyer") is True
+        assert is_web_lane_enabled("any-buyer") is False
 
     # --- Importer rejects non-allowlisted buyer ---
     tmpdir = tempfile.mkdtemp()
