@@ -23,6 +23,7 @@ ALLOWED_TOOLS = frozenset({
     "rtbcat_get_creative_asset", "rtbcat_get_daily_spend",
     "rtbcat_get_creative_performance", "rtbcat_check_data_quality",
     "rtbcat_lookup_publisher", "rtbcat_investigate_config",
+    "rtbcat_get_guide",
     "rtbcat_compare_placement_efficiency",
     "rtbcat_detect_anomalies",
     "rtbcat_detect_performance_regression",
