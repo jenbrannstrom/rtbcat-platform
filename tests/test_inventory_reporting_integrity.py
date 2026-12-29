@@ -329,13 +329,20 @@ def test_independent_delivery_and_spend_guard_all_ten_cases():
     )
     assert [x["property_id"] for x in r8] == ["real.example"] and r8[0]["spend_micros"] == 10
 
-    # Case 9: Within 101% exact boundary (101 <= 101.0) -> spend retained
+    # Case 9: Within 103% exact boundary (103 <= 103.0) -> spend retained,
+    # 104 > 103.0 -> spend suppressed to NULL.
     r9 = evaluate_delivery_spend_guard(
-        [_row(spend_micros=101, spend_source_report=None, spend_revision_id=None)],
+        [_row(spend_micros=103, spend_source_report=None, spend_revision_id=None)],
         published=pub_both,
         canonical_spend=canon,
     )
-    assert len(r9) == 1 and r9[0]["spend_micros"] == 101
+    assert len(r9) == 1 and r9[0]["spend_micros"] == 103
+    r9b = evaluate_delivery_spend_guard(
+        [_row(spend_micros=104, spend_source_report=None, spend_revision_id=None)],
+        published=pub_both,
+        canonical_spend=canon,
+    )
+    assert len(r9b) == 1 and r9b[0]["spend_micros"] is None
 
     # Case 10: Missing canonical spend -> delivery retained, spend NULL
     r10 = evaluate_delivery_spend_guard(
