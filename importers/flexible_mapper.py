@@ -393,6 +393,13 @@ def detect_best_report_type(mapping: MappingResult) -> Tuple[str, str, List[str]
             missing.append("day")
         return ("domains", "web_domain_daily", missing)
 
+    # Check for standalone App report (has app_id without creative_id or funnel/domain signals)
+    if mapping.has_field("app_id") and has_impressions and not has_creative_id and not has_publisher_domain:
+        missing = []
+        if not has_day:
+            missing.append("day")
+        return ("app_performance", "rtb_daily", missing)
+
     # Check for Performance Detail without creative_id (has impressions)
     if has_impressions:
         missing = []

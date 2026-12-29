@@ -1603,10 +1603,15 @@ def unified_import(
     # Detect best report type
     report_type, target_table, missing_critical = detect_best_report_type(mapping)
 
-    # Filename-first routing for domain lane
-    if source_filename and "catscan-domains-" in os.path.basename(source_filename or "").lower():
+    # Filename-first routing for domain and standalone app lanes
+    base_name_lower = os.path.basename(source_filename or "").lower()
+    if source_filename and "catscan-domains-" in base_name_lower:
         report_type = "domains"
         target_table = "web_domain_daily"
+        missing_critical = [] if mapping.has_field("day") else ["day"]
+    elif source_filename and ("catscan-apps-" in base_name_lower or "catscan-app-" in base_name_lower):
+        report_type = "app_performance"
+        target_table = "rtb_daily"
         missing_critical = [] if mapping.has_field("day") else ["day"]
 
     result.report_type = report_type

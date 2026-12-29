@@ -420,6 +420,20 @@ def test_buyer_and_bidder_currency_never_swap_or_sum():
     assert canonical_source_report(mapping, "performance_detail") == "buyer_spend"
 
 
+def test_standalone_daily_app_csv_routes_to_app_performance_without_displacing_q_or_s():
+    from importers.flexible_mapper import detect_best_report_type
+
+    mapping = map_columns([
+        "Day", "Buyer account ID", "Billing ID", "Mobile app ID",
+        "Country", "Reached queries", "Impressions", "Spend (buyer currency)",
+    ])
+    rt, tbl, missing = detect_best_report_type(mapping)
+    assert rt == "app_performance"
+    assert tbl == "rtb_daily"
+    assert missing == []
+    assert canonical_source_report(mapping, rt) == "app_performance"
+
+
 def test_distinct_app_ids_with_same_name_do_not_collide():
     base_keys = [
         "metric_date", "hour", "billing_id", "creative_id", "creative_size",

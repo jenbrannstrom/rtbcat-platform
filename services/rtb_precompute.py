@@ -435,10 +435,17 @@ async def refresh_rtb_summaries(
         ],
     )
     # Keep app-ID-only rows, without labeling web inventory as an app.
+    # Prefer dedicated app_performance per (buyer, day) over performance_detail
+    # so standalone daily App CSVs never displace Q2 or S.
     app_source = f"""(SELECT * REPLACE(
         CASE WHEN LOWER(TRIM(COALESCE(app_name, ''))) IN ('', 'unknown', '(not set)')
              THEN NULLIF(TRIM(app_id), '') ELSE TRIM(app_name) END AS app_name
-    ) FROM {rtb_daily_src})"""
+    ) FROM {rtb_daily_src}
+    WHERE report_type IN ('app_performance', 'performance_detail')
+    QUALIFY RANK() OVER (
+        PARTITION BY COALESCE(buyer_account_id, ''), metric_date
+        ORDER BY IF(report_type = 'app_performance', 0, 1)
+    ) = 1)"""
     app_rows = await _run_rtb_query(
         sql=f"""
             SELECT
@@ -454,7 +461,7 @@ async def refresh_rtb_summaries(
             FROM {app_source}
             WHERE metric_date BETWEEN @start_date AND @end_date
               AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
-              AND report_type = 'performance_detail'
+              AND report_type IN ('app_performance', 'performance_detail')
               AND app_name IS NOT NULL
               AND LOWER(app_name) NOT IN ('', 'unknown', '(not set)'){buyer_clause}
             GROUP BY metric_date, COALESCE(buyer_account_id, ''), app_name, COALESCE(billing_id, '')
@@ -490,7 +497,7 @@ async def refresh_rtb_summaries(
             FROM {app_source}
             WHERE metric_date BETWEEN @start_date AND @end_date
               AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
-              AND report_type = 'performance_detail'
+              AND report_type IN ('app_performance', 'performance_detail')
               AND app_name IS NOT NULL
               AND LOWER(app_name) NOT IN ('', 'unknown', '(not set)')
               AND creative_size IS NOT NULL
@@ -528,7 +535,7 @@ async def refresh_rtb_summaries(
             FROM {app_source}
             WHERE metric_date BETWEEN @start_date AND @end_date
               AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
-              AND report_type = 'performance_detail'
+              AND report_type IN ('app_performance', 'performance_detail')
               AND app_name IS NOT NULL
               AND LOWER(app_name) NOT IN ('', 'unknown', '(not set)')
               AND country IS NOT NULL
@@ -567,7 +574,7 @@ async def refresh_rtb_summaries(
             FROM {app_source}
             WHERE metric_date BETWEEN @start_date AND @end_date
               AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
-              AND report_type = 'performance_detail'
+              AND report_type IN ('app_performance', 'performance_detail')
               AND app_name IS NOT NULL
               AND LOWER(app_name) NOT IN ('', 'unknown', '(not set)')
               AND creative_id IS NOT NULL
