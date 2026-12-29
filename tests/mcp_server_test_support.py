@@ -514,6 +514,8 @@ class MCPHarness:
         allocation_status: str = "reconciled",
         limiter: TokenBucketRateLimiter | None = None,
         upstream_transport: httpx.AsyncBaseTransport | None = None,
+        oauth_enabled: bool = False,
+        public_base_url: str = "https://mcp.rtb.cat",
     ) -> None:
         self.state = StubState(allocation_status)
         self.agent_app = build_agent_app(self.state)
@@ -533,6 +535,8 @@ class MCPHarness:
                 enabled=enabled,
                 api_base_url="http://agent.test",
                 rate_limit_per_minute=rate_limit,
+                oauth_enabled=oauth_enabled,
+                public_base_url=public_base_url,
             ),
             client=self.agent_client,
             rate_limiter=limiter,

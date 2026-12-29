@@ -28,6 +28,8 @@ class MCPConfig:
     api_base_url: str = "http://api:8000"
     port: int = 8010
     rate_limit_per_minute: int = 60
+    oauth_enabled: bool = False
+    public_base_url: str = "https://mcp.rtb.cat"
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> MCPConfig:
@@ -48,4 +50,11 @@ class MCPConfig:
                 values.get("CATSCAN_MCP_RATE_LIMIT_PER_MINUTE", "60"),
                 name="CATSCAN_MCP_RATE_LIMIT_PER_MINUTE",
             ),
+            oauth_enabled=(
+                values.get("CATSCAN_MCP_OAUTH_ENABLED", "").strip().lower()
+                in _TRUE_VALUES
+            ),
+            public_base_url=values.get(
+                "CATSCAN_MCP_PUBLIC_URL", "https://mcp.rtb.cat"
+            ).rstrip("/"),
         )
