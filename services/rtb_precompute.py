@@ -437,15 +437,40 @@ async def refresh_rtb_summaries(
     # Keep app-ID-only rows, without labeling web inventory as an app.
     # Prefer dedicated app_performance per (buyer, day) over performance_detail
     # so standalone daily App CSVs never displace Q2 or S.
-    app_source = f"""(SELECT * REPLACE(
-        CASE WHEN LOWER(TRIM(COALESCE(app_name, ''))) IN ('', 'unknown', '(not set)')
-             THEN NULLIF(TRIM(app_id), '') ELSE TRIM(app_name) END AS app_name
-    ) FROM {rtb_daily_src}
-    WHERE report_type IN ('app_performance', 'performance_detail')
-    QUALIFY RANK() OVER (
-        PARTITION BY COALESCE(buyer_account_id, ''), metric_date
-        ORDER BY IF(report_type = 'app_performance', 0, 1)
-    ) = 1)"""
+    # Disambiguate app_name with (app_id) when multiple distinct app_ids share
+    # the same app_name (e.g. iOS + Android or CTV stores) so app_id is never
+    # collapsed to NULL in the legacy app_name-keyed summary tables.
+    app_source = f"""(WITH ranked_apps AS (
+        SELECT * FROM {rtb_daily_src}
+        WHERE report_type IN ('app_performance', 'performance_detail')
+        QUALIFY RANK() OVER (
+            PARTITION BY COALESCE(buyer_account_id, ''), metric_date
+            ORDER BY IF(report_type = 'app_performance', 0, 1)
+        ) = 1
+    ),
+    name_id_counts AS (
+        SELECT
+            COALESCE(buyer_account_id, '') AS _buyer,
+            metric_date AS _date,
+            TRIM(COALESCE(app_name, '')) AS _raw_name,
+            COUNT(DISTINCT NULLIF(TRIM(app_id), '')) AS _id_cnt
+        FROM ranked_apps
+        GROUP BY 1, 2, 3
+    )
+    SELECT r.* REPLACE(
+        CASE
+            WHEN LOWER(TRIM(COALESCE(r.app_name, ''))) IN ('', 'unknown', '(unknown)', '(not set)')
+                THEN NULLIF(TRIM(r.app_id), '')
+            WHEN c._id_cnt > 1 AND NULLIF(TRIM(r.app_id), '') IS NOT NULL
+                THEN CONCAT(TRIM(r.app_name), ' (', TRIM(r.app_id), ')')
+            ELSE TRIM(r.app_name)
+        END AS app_name
+    )
+    FROM ranked_apps r
+    LEFT JOIN name_id_counts c
+      ON COALESCE(r.buyer_account_id, '') = c._buyer
+     AND r.metric_date = c._date
+     AND TRIM(COALESCE(r.app_name, '')) = c._raw_name)"""
     app_rows = await _run_rtb_query(
         sql=f"""
             SELECT
@@ -463,7 +488,7 @@ async def refresh_rtb_summaries(
               AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
               AND report_type IN ('app_performance', 'performance_detail')
               AND app_name IS NOT NULL
-              AND LOWER(app_name) NOT IN ('', 'unknown', '(not set)'){buyer_clause}
+              AND LOWER(app_name) NOT IN ('', 'unknown', '(unknown)', '(not set)'){buyer_clause}
             GROUP BY metric_date, COALESCE(buyer_account_id, ''), app_name, COALESCE(billing_id, '')
         """,
         params=[
@@ -489,7 +514,7 @@ async def refresh_rtb_summaries(
                 IF(COUNT(DISTINCT NULLIF(app_id, ''))=1, MAX(NULLIF(app_id, '')), NULL) AS app_id,
                 COALESCE(billing_id, '') AS billing_id,
                 creative_size,
-                creative_format,
+                COALESCE(NULLIF(TRIM(creative_format), ''), 'unknown') AS creative_format,
                 SUM(reached_queries) AS reached_queries,
                 SUM(impressions) AS impressions,
                 SUM(clicks) AS clicks,
@@ -499,11 +524,11 @@ async def refresh_rtb_summaries(
               AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
               AND report_type IN ('app_performance', 'performance_detail')
               AND app_name IS NOT NULL
-              AND LOWER(app_name) NOT IN ('', 'unknown', '(not set)')
+              AND LOWER(app_name) NOT IN ('', 'unknown', '(unknown)', '(not set)')
               AND creative_size IS NOT NULL
-              AND creative_size != ''{buyer_clause}
+              AND LOWER(TRIM(creative_size)) NOT IN ('', 'unknown', '(unknown)', '(not set)'){buyer_clause}
             GROUP BY metric_date, COALESCE(buyer_account_id, ''), app_name, COALESCE(billing_id, ''),
-                     creative_size, creative_format
+                     creative_size, COALESCE(NULLIF(TRIM(creative_format), ''), 'unknown')
         """,
         params=[
             bigquery.ScalarQueryParameter("start_date", "DATE", start_date_value),
@@ -537,7 +562,7 @@ async def refresh_rtb_summaries(
               AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
               AND report_type IN ('app_performance', 'performance_detail')
               AND app_name IS NOT NULL
-              AND LOWER(app_name) NOT IN ('', 'unknown', '(not set)')
+              AND LOWER(app_name) NOT IN ('', 'unknown', '(unknown)', '(not set)')
               AND country IS NOT NULL
               AND country != ''{buyer_clause}
             GROUP BY metric_date, COALESCE(buyer_account_id, ''), app_name, COALESCE(billing_id, ''), country
@@ -576,9 +601,9 @@ async def refresh_rtb_summaries(
               AND LOWER(TRIM(COALESCE(billing_id, ''))) != 'unknown'
               AND report_type IN ('app_performance', 'performance_detail')
               AND app_name IS NOT NULL
-              AND LOWER(app_name) NOT IN ('', 'unknown', '(not set)')
+              AND LOWER(app_name) NOT IN ('', 'unknown', '(unknown)', '(not set)')
               AND creative_id IS NOT NULL
-              AND creative_id != ''{buyer_clause}
+              AND LOWER(TRIM(creative_id)) NOT IN ('', 'unknown', '(unknown)', '(not set)'){buyer_clause}
             GROUP BY metric_date, COALESCE(buyer_account_id, ''), app_name, COALESCE(billing_id, ''),
                      creative_id
         """,
