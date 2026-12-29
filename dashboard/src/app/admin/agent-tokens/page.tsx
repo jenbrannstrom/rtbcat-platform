@@ -40,7 +40,7 @@ const SCOPE_LABELS: Record<AgentTokenScope, string> = {
   "agent:creatives:read": "Creative search and details",
   "agent:creative-performance:read": "Batch creative performance",
   "agent:assets:read": "Creative asset references",
-  "agent:evidence:import": "CSV imports only. Requires admin access to one buyer. Keep separate from MCP.",
+  "agent:evidence:import": "CSV uploads only. Requires admin access and one explicitly selected buyer.",
   "agent:publishers:read": "Publisher owners, managers and sales contacts",
 };
 
@@ -328,104 +328,84 @@ function AgentTokensPage() {
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-gray-200">
-              <thead className="bg-gray-50">
+          <div className="@container">
+            <table className="block w-full text-left text-xs text-gray-600 [overflow-wrap:anywhere] @4xl:table @4xl:table-fixed">
+              <thead className="hidden bg-gray-50 text-gray-500 @4xl:table-header-group">
                 <tr>
-                  {[
-                    "Name",
-                    "Token prefix",
-                    "Identity",
-                    "Buyer scope",
-                    "Scopes",
-                    "Created",
-                    "Expires",
-                    "Last used",
-                    "Status",
-                    "Action",
-                  ].map((heading) => (
-                    <th
-                      key={heading}
-                      className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap"
-                    >
-                      {heading}
-                    </th>
-                  ))}
+                  <th className="w-[26%] px-3 py-2 font-medium">Token / identity</th>
+                  <th className="w-[17%] px-3 py-2 font-medium">Buyer scope</th>
+                  <th className="w-[22%] px-3 py-2 font-medium">Permissions</th>
+                  <th className="px-3 py-2 font-medium">Activity</th>
+                  <th className="w-24 px-3 py-2 text-right font-medium">Status</th>
                 </tr>
               </thead>
-              <tbody className="bg-white divide-y divide-gray-200">
+              <tbody className="block divide-y divide-gray-200 @4xl:table-row-group">
                 {tokens.map((token) => {
                   const status = getTokenStatus(token);
-                  const isRevoked = status === "revoked";
+                  const buyers = token.buyer_ids?.length
+                    ? token.buyer_ids
+                    : token.buyer_id ? [token.buyer_id] : [];
                   return (
                     <tr
                       key={token.id}
                       className={cn(
-                        "hover:bg-gray-50",
-                        status !== "active" && "bg-gray-50/70 text-gray-500 opacity-70"
+                        "grid grid-cols-[1fr_auto] gap-3 p-3 align-top hover:bg-gray-50 @4xl:table-row @4xl:p-0",
+                        status !== "active" && "bg-gray-50/70"
                       )}
                     >
-                      <td className="px-4 py-4 text-sm font-medium text-gray-900 max-w-48">
-                        <span className="wrap-break-word">{token.name}</span>
+                      <td className="min-w-0 @4xl:p-3">
+                        <div className="text-sm font-semibold text-gray-900">{token.name}</div>
+                        <div>{token.user_email || token.user_id}</div>
+                        <code className="text-gray-500">{token.token_prefix}</code>
                       </td>
-                      <td className="px-4 py-4 text-sm text-gray-600 font-mono whitespace-nowrap">
-                        {token.token_prefix}
+                      <td className="col-span-2 @4xl:p-3">
+                        <span className="font-medium @4xl:hidden">Buyer scope · </span>
+                        {buyers.length > 3 ? (
+                          <details>
+                            <summary className="cursor-pointer text-primary-700">{buyers.length} buyers</summary>
+                            <div className="mt-1 font-mono">{buyers.join(", ")}</div>
+                          </details>
+                        ) : buyers.length ? (
+                          <span className="font-mono">{buyers.join(", ")}</span>
+                        ) : "All granted seats"}
                       </td>
-                      <td className="px-4 py-4 text-sm text-gray-600 max-w-56">
-                        <span className="break-all">{token.user_email || token.user_id}</span>
+                      <td className="col-span-2 @4xl:p-3">
+                        <details>
+                          <summary className="cursor-pointer text-primary-700">
+                            {token.scopes.includes("agent:evidence:import")
+                              ? "CSV import only"
+                              : `Read only · ${token.scopes.length} ${token.scopes.length === 1 ? "scope" : "scopes"}`}
+                          </summary>
+                          <ul className="mt-1 space-y-1 font-mono">
+                            {token.scopes.map((scope) => <li key={scope}>{scope}</li>)}
+                          </ul>
+                        </details>
                       </td>
-                      <td className="px-4 py-4 text-sm text-gray-600 whitespace-nowrap">
-                        {token.buyer_ids && token.buyer_ids.length > 0 ? (
-                          <div className="flex flex-wrap gap-1 whitespace-normal min-w-48">
-                            {token.buyer_ids.map((tokenBuyerId) => (
-                              <span key={tokenBuyerId} className="px-2 py-1 rounded-sm bg-gray-100 font-mono text-xs">
-                                {tokenBuyerId}
-                              </span>
-                            ))}
-                          </div>
-                        ) : (
-                          token.buyer_id || "All granted seats"
-                        )}
+                      <td className="col-span-2 @4xl:p-3">
+                        <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
+                          <dt>Created</dt><dd>{formatDate(token.created_at)}</dd>
+                          <dt>Expires</dt><dd>{formatDate(token.expires_at)}</dd>
+                          <dt>Last used</dt><dd>{formatDate(token.last_used_at)}</dd>
+                        </dl>
                       </td>
-                      <td className="px-4 py-4 text-xs text-gray-600 min-w-56">
-                        <div className="flex flex-wrap gap-1">
-                          {token.scopes.map((scope) => (
-                            <span key={scope} className="px-2 py-1 rounded-sm bg-gray-100 font-mono">
-                              {scope}
-                            </span>
-                          ))}
-                        </div>
-                      </td>
-                      <td className="px-4 py-4 text-sm text-gray-600 whitespace-nowrap">
-                        {formatDate(token.created_at)}
-                      </td>
-                      <td className="px-4 py-4 text-sm text-gray-600 whitespace-nowrap">
-                        {formatDate(token.expires_at)}
-                      </td>
-                      <td className="px-4 py-4 text-sm text-gray-600 whitespace-nowrap">
-                        {formatDate(token.last_used_at)}
-                      </td>
-                      <td className="px-4 py-4 whitespace-nowrap">
-                        <span
-                          className={cn(
-                            "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium capitalize",
-                            status === "active" && "bg-green-100 text-green-800",
-                            status === "revoked" && "bg-red-100 text-red-800",
-                            status === "expired" && "bg-amber-100 text-amber-800"
-                          )}
-                        >
+                      <td className="col-start-2 row-start-1 text-right @4xl:p-3">
+                        <span className={cn(
+                          "inline-flex rounded-full px-2 py-0.5 font-medium capitalize",
+                          status === "active" && "bg-green-100 text-green-800",
+                          status === "revoked" && "bg-red-100 text-red-800",
+                          status === "expired" && "bg-amber-100 text-amber-800"
+                        )}>
                           {status}
                         </span>
-                      </td>
-                      <td className="px-4 py-4 whitespace-nowrap">
                         <button
                           type="button"
-                          disabled={isRevoked}
+                          disabled={status === "revoked"}
                           onClick={() => {
                             revokeMutation.reset();
                             setRevokeTarget(token);
                           }}
-                          className="text-sm font-medium text-red-600 hover:text-red-800 disabled:text-gray-400 disabled:cursor-not-allowed"
+                          aria-label={`Revoke ${token.name}`}
+                          className="ml-auto mt-1 block py-1 font-medium text-red-600 hover:text-red-800 disabled:cursor-not-allowed disabled:text-gray-400"
                         >
                           Revoke
                         </button>
@@ -677,6 +657,11 @@ function AgentTokensPage() {
 
                 <fieldset>
                   <legend className="block text-sm font-medium text-gray-700 mb-2">Scopes</legend>
+                  <p className="mb-3 text-sm text-gray-600" role="status">
+                    {scopes.includes("agent:evidence:import")
+                      ? "Import only. This token cannot connect to MCP. Selecting a read permission will clear import access."
+                      : "For MCP, select read permissions. Selecting CSV import clears all read permissions and requires a separate token."}
+                  </p>
                   <div className="grid gap-2 sm:grid-cols-2">
                     {AGENT_TOKEN_SCOPES.map((scope) => (
                       <label key={scope} className="flex items-start gap-3 rounded-lg border border-gray-200 p-3 hover:bg-gray-50 cursor-pointer">
