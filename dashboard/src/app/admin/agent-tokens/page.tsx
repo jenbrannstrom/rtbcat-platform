@@ -45,6 +45,10 @@ const SCOPE_LABELS: Record<AgentTokenScope, string> = {
 };
 
 const DEFAULT_SCOPE: AgentTokenScope = "agent:stats:read";
+const IMPORT_SCOPE: AgentTokenScope = "agent:evidence:import";
+const READ_SCOPES: AgentTokenScope[] = AGENT_TOKEN_SCOPES.filter(
+  (scope) => scope !== IMPORT_SCOPE
+);
 
 function getTokenStatus(token: AgentTokenRecord): "active" | "revoked" | "expired" {
   if (!token.is_active || token.revoked_at) return "revoked";
@@ -62,6 +66,7 @@ function AgentTokensPage() {
   const [selectedBuyerIds, setSelectedBuyerIds] = useState<string[]>([]);
   const [allGrantedBuyers, setAllGrantedBuyers] = useState(false);
   const [scopes, setScopes] = useState<AgentTokenScope[]>([DEFAULT_SCOPE]);
+  const [lastReadScopes, setLastReadScopes] = useState<AgentTokenScope[]>([DEFAULT_SCOPE]);
   const [expiresInDays, setExpiresInDays] = useState("90");
   const [formErrors, setFormErrors] = useState<AgentTokenMintErrors>({});
   const [mintError, setMintError] = useState<string | null>(null);
@@ -142,6 +147,7 @@ function AgentTokensPage() {
     setSelectedBuyerIds([]);
     setAllGrantedBuyers(false);
     setScopes([DEFAULT_SCOPE]);
+    setLastReadScopes([DEFAULT_SCOPE]);
     setExpiresInDays("90");
     setFormErrors({});
     setMintError(null);
@@ -175,12 +181,27 @@ function AgentTokensPage() {
     setFormErrors((current) => ({ ...current, buyerScope: undefined }));
   };
 
+  const isImportScope = scopes.includes(IMPORT_SCOPE);
+
+  const handleScopeModeChange = (mode: "read" | "import") => {
+    if (mode === "import") {
+      setScopes([IMPORT_SCOPE]);
+    } else {
+      setScopes(lastReadScopes.length > 0 ? lastReadScopes : [DEFAULT_SCOPE]);
+    }
+    setFormErrors((current) => ({ ...current, scopes: undefined }));
+  };
+
   const handleScopeChange = (scope: AgentTokenScope, checked: boolean) => {
-    setScopes((current) =>
-      !checked ? current.filter((currentScope) => currentScope !== scope)
-        : scope === "agent:evidence:import" ? [scope]
-        : [...current.filter((s) => s !== "agent:evidence:import"), scope]
-    );
+    const next = !checked
+      ? scopes.filter((currentScope) => currentScope !== scope)
+      : scope === IMPORT_SCOPE
+        ? [scope]
+        : [...scopes.filter((s) => s !== IMPORT_SCOPE), scope];
+    setScopes(next);
+    if (!next.includes(IMPORT_SCOPE) && next.length > 0) {
+      setLastReadScopes(next);
+    }
     setFormErrors((current) => ({ ...current, scopes: undefined }));
   };
 
@@ -657,27 +678,111 @@ function AgentTokensPage() {
 
                 <fieldset>
                   <legend className="block text-sm font-medium text-gray-700 mb-2">Scopes</legend>
-                  <p className="mb-3 text-sm text-gray-600" role="status">
-                    {scopes.includes("agent:evidence:import")
-                      ? "Import only. This token cannot connect to MCP. Selecting a read permission will clear import access."
-                      : "For MCP, select read permissions. Selecting CSV import clears all read permissions and requires a separate token."}
+                  <p className="mb-3 text-xs text-gray-500" role="status">
+                    {isImportScope
+                      ? "Upload-only token. Cannot connect to MCP or include read permissions."
+                      : "Choose MCP read permissions, or switch to a separate CSV import token below."}
                   </p>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {AGENT_TOKEN_SCOPES.map((scope) => (
-                      <label key={scope} className="flex items-start gap-3 rounded-lg border border-gray-200 p-3 hover:bg-gray-50 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={scopes.includes(scope)}
-                          onChange={(event) => handleScopeChange(scope, event.target.checked)}
-                          className="mt-0.5 h-4 w-4 rounded-sm border-gray-300 text-primary-600 focus:ring-primary-500"
-                        />
-                        <span className="min-w-0">
-                          <span className="block text-xs font-mono text-gray-900 break-all">{scope}</span>
-                          <span className="block text-xs text-gray-500 mt-1">{SCOPE_LABELS[scope]}</span>
+
+                  <div
+                    className={cn(
+                      "rounded-lg border p-3.5 transition-colors",
+                      !isImportScope
+                        ? "border-primary-300 bg-white ring-1 ring-primary-200/60"
+                        : "border-gray-200 bg-gray-50/70"
+                    )}
+                  >
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="agent-token-scope-mode"
+                        checked={!isImportScope}
+                        onChange={() => handleScopeModeChange("read")}
+                        className="mt-0.5 h-4 w-4 border-gray-300 text-primary-600 focus:ring-primary-500"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-medium text-gray-900">
+                            MCP read permissions
+                          </span>
+                          <span className="text-xs text-gray-500">
+                            {isImportScope ? "Cleared" : `${scopes.length} selected`}
+                          </span>
                         </span>
-                      </label>
-                    ))}
+                        <span className="block text-xs text-gray-500 mt-0.5">
+                          Select one or more read scopes for MCP clients.
+                        </span>
+                      </span>
+                    </label>
+
+                    <div
+                      className={cn(
+                        "mt-3 grid gap-2 sm:grid-cols-2 transition-opacity",
+                        isImportScope && "opacity-55"
+                      )}
+                    >
+                      {READ_SCOPES.map((scope) => (
+                        <label
+                          key={scope}
+                          className={cn(
+                            "flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition-colors",
+                            scopes.includes(scope)
+                              ? "border-primary-200 bg-primary-50/30"
+                              : "border-gray-200 bg-white hover:bg-gray-50"
+                          )}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={scopes.includes(scope)}
+                            onChange={(event) => handleScopeChange(scope, event.target.checked)}
+                            className="mt-0.5 h-4 w-4 rounded-sm border-gray-300 text-primary-600 focus:ring-primary-500"
+                          />
+                          <span className="min-w-0">
+                            <span className="block text-xs font-mono text-gray-900 break-all">{scope}</span>
+                            <span className="block text-xs text-gray-500 mt-1">{SCOPE_LABELS[scope]}</span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
                   </div>
+
+                  <div className="relative my-3 text-center text-xs text-gray-400 before:absolute before:left-0 before:right-0 before:top-1/2 before:border-t before:border-gray-200">
+                    <span className="relative bg-white px-2">or separate upload-only token</span>
+                  </div>
+
+                  <label
+                    className={cn(
+                      "flex items-start gap-3 rounded-lg border p-3.5 cursor-pointer transition-colors",
+                      isImportScope
+                        ? "border-amber-400 bg-amber-50/50 ring-1 ring-amber-300/60"
+                        : "border-gray-200 bg-white hover:bg-gray-50"
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="agent-token-scope-mode"
+                      checked={isImportScope}
+                      onChange={() => handleScopeModeChange("import")}
+                      className="mt-0.5 h-4 w-4 border-gray-300 text-amber-600 focus:ring-amber-500"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-mono font-medium text-gray-900 break-all">
+                          {IMPORT_SCOPE}
+                        </span>
+                        <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                          Exclusive · Not for MCP
+                        </span>
+                      </span>
+                      <span className="block text-xs text-gray-600 mt-1">
+                        {SCOPE_LABELS[IMPORT_SCOPE]}
+                      </span>
+                      <span className="block text-xs text-gray-500 mt-1">
+                        Selecting this clears all MCP read permissions above.
+                      </span>
+                    </span>
+                  </label>
+
                   {formErrors.scopes && <p className="mt-1 text-xs text-red-600">{formErrors.scopes}</p>}
                 </fieldset>
 
