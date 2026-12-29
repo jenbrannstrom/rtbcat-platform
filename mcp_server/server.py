@@ -13,6 +13,7 @@ from mcp.shared.exceptions import MCPError
 from . import __version__
 from .client import AgentAPIClient
 from .config import MCPConfig
+from .guidance import SERVER_INSTRUCTIONS, register_guidance
 from .ratelimit import TokenBucketRateLimiter
 from .tools import (
     register_asset_tools,
@@ -133,6 +134,7 @@ def create_app(
         name="rtbcat-readonly",
         title="RTBcat Read-Only MCP",
         description="Buyer-scoped evidence from the RTBcat Agent API.",
+        instructions=SERVER_INSTRUCTIONS,
         version=__version__,
         lifespan=lifespan,
     )
@@ -143,6 +145,7 @@ def create_app(
     register_optimization_tools(server, runtime)
     register_quality_tools(server, runtime)
     register_publisher_tools(server, runtime)
+    register_guidance(server)
 
     streamable_app = server.streamable_http_app(
         streamable_http_path="/mcp",
