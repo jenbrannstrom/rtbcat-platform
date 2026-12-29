@@ -165,6 +165,17 @@ class AgentTokensRepository:
         )
         return rowcount > 0
 
+    async def delete_token(self, *, token_id: str) -> bool:
+        """Permanently delete an agent token row by id."""
+        rowcount = await pg_execute(
+            """
+            DELETE FROM agent_api_tokens
+            WHERE id = %s
+            """,
+            (token_id,),
+        )
+        return rowcount > 0
+
     async def cleanup_expired_tokens(self) -> int:
         """Revoke tokens whose expiry has passed but were never revoked.
 

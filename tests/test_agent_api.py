@@ -92,8 +92,11 @@ class _StubAuthService:
 
 
 class _StubTokenService:
-    def __init__(self) -> None:
+    def __init__(self, *, existing_ids: set[str] | None = None) -> None:
         self.create_calls: list[dict] = []
+        self.revoke_calls: list[dict] = []
+        self.delete_calls: list[str] = []
+        self.existing_ids = set(existing_ids) if existing_ids is not None else {"token-1"}
 
     async def create_token(self, **kwargs):
         self.create_calls.append(kwargs)
@@ -111,6 +114,17 @@ class _StubTokenService:
                 user_email="agent@example.com",
             ),
         )
+
+    async def revoke_token(self, *, token_id: str, revoked_by: str | None) -> bool:
+        self.revoke_calls.append({"token_id": token_id, "revoked_by": revoked_by})
+        return token_id in self.existing_ids
+
+    async def delete_token(self, *, token_id: str) -> bool:
+        self.delete_calls.append(token_id)
+        if token_id in self.existing_ids:
+            self.existing_ids.remove(token_id)
+            return True
+        return False
 
 
 def _context(
@@ -442,3 +456,30 @@ def test_buyer_listing_for_single_buyer_and_legacy_unscoped_tokens_is_unchanged(
         "all-granted",
         "all-granted",
     ]
+
+
+def test_permanent_delete_token_removes_row_and_logs_audit() -> None:
+    app = FastAPI()
+    app.include_router(agent_router.router, prefix="/api")
+    auth = _StubAuthService()
+    token_service = _StubTokenService(existing_ids={"token-1"})
+    app.dependency_overrides[agent_router.require_token_admin] = lambda: User(
+        id="admin-user",
+        email="admin@example.com",
+        role="sudo",
+    )
+    app.dependency_overrides[agent_router.get_auth_service] = lambda: auth
+    app.dependency_overrides[agent_router.get_agent_token_service] = lambda: token_service
+    client = SyncASGIClient(app)
+
+    response = client.delete("/api/agent/v1/tokens/token-1?permanent=true")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "deleted", "token_id": "token-1"}
+    assert token_service.delete_calls == ["token-1"]
+    assert token_service.revoke_calls == []
+    assert auth.audit_calls[0]["action"] == "agent_token_delete"
+    assert auth.audit_calls[0]["resource_id"] == "token-1"
+
+    missing = client.delete("/api/agent/v1/tokens/token-1?permanent=true")
+    assert missing.status_code == 404

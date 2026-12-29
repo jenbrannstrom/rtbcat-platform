@@ -637,11 +637,25 @@ async def list_agent_tokens(
 @router.delete("/tokens/{token_id}")
 async def revoke_agent_token(
     token_id: str,
+    permanent: bool = Query(False),
     admin_user: User = Depends(require_token_admin),
     token_service: AgentTokenService = Depends(get_agent_token_service),
     auth_service: AuthService = Depends(get_auth_service),
 ) -> dict[str, Any]:
-    """Revoke an outside-agent token."""
+    """Revoke or permanently delete an outside-agent token."""
+    if permanent:
+        deleted = await token_service.delete_token(token_id=token_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Agent token not found.")
+        await auth_service.log_audit(
+            audit_id=str(uuid.uuid4()),
+            action="agent_token_delete",
+            user_id=admin_user.id,
+            resource_type="agent_api_token",
+            resource_id=token_id,
+        )
+        return {"status": "deleted", "token_id": token_id}
+
     revoked = await token_service.revoke_token(token_id=token_id, revoked_by=admin_user.id)
     if not revoked:
         raise HTTPException(status_code=404, detail="Agent token not found or already revoked.")

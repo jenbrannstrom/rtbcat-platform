@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   createAgentToken,
+  deleteAgentToken,
   getAgentTokens,
   revokeAgentToken,
   type CreateAgentTokenRequest,
@@ -92,6 +93,22 @@ describe("agent token API client", () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/agent/v1/tokens/token%2Fid",
+      expect.objectContaining({ method: "DELETE", credentials: "include" })
+    );
+  });
+
+  it("requests permanent deletion when deleting a token", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ status: "deleted", token_id: "token/id" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+
+    await deleteAgentToken("token/id");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/agent/v1/tokens/token%2Fid?permanent=true",
       expect.objectContaining({ method: "DELETE", credentials: "include" })
     );
   });

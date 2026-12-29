@@ -11,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   ShieldAlert,
+  Trash2,
   X,
 } from "lucide-react";
 
@@ -19,6 +20,7 @@ import { useTranslation } from "@/contexts/i18n-context";
 import {
   AGENT_TOKEN_SCOPES,
   createAgentToken,
+  deleteAgentToken,
   getAdminUsers,
   getAgentTokens,
   getSeats,
@@ -45,6 +47,10 @@ const SCOPE_LABELS: Record<AgentTokenScope, string> = {
 };
 
 const DEFAULT_SCOPE: AgentTokenScope = "agent:stats:read";
+const IMPORT_SCOPE: AgentTokenScope = "agent:evidence:import";
+const READ_SCOPES: AgentTokenScope[] = AGENT_TOKEN_SCOPES.filter(
+  (scope) => scope !== IMPORT_SCOPE
+);
 
 function getTokenStatus(token: AgentTokenRecord): "active" | "revoked" | "expired" {
   if (!token.is_active || token.revoked_at) return "revoked";
@@ -58,10 +64,10 @@ function AgentTokensPage() {
   const [showMintDialog, setShowMintDialog] = useState(false);
   const [name, setName] = useState("");
   const [targetUserId, setTargetUserId] = useState("");
-  const [buyerId, setBuyerId] = useState("");
   const [selectedBuyerIds, setSelectedBuyerIds] = useState<string[]>([]);
   const [allGrantedBuyers, setAllGrantedBuyers] = useState(false);
   const [scopes, setScopes] = useState<AgentTokenScope[]>([DEFAULT_SCOPE]);
+  const [lastReadScopes, setLastReadScopes] = useState<AgentTokenScope[]>([DEFAULT_SCOPE]);
   const [expiresInDays, setExpiresInDays] = useState("90");
   const [formErrors, setFormErrors] = useState<AgentTokenMintErrors>({});
   const [mintError, setMintError] = useState<string | null>(null);
@@ -71,6 +77,7 @@ function AgentTokensPage() {
   const [copiedValue, setCopiedValue] = useState<"token" | "config" | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<AgentTokenRecord | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AgentTokenRecord | null>(null);
 
   const {
     data: tokenResponse,
@@ -134,14 +141,23 @@ function AgentTokensPage() {
     },
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: deleteAgentToken,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["agent-tokens"], refetchType: "none" });
+      await queryClient.refetchQueries({ queryKey: ["agent-tokens"], type: "active" });
+      setDeleteTarget(null);
+    },
+  });
+
   const resetMintForm = () => {
     setShowMintDialog(false);
     setName("");
     setTargetUserId("");
-    setBuyerId("");
     setSelectedBuyerIds([]);
     setAllGrantedBuyers(false);
     setScopes([DEFAULT_SCOPE]);
+    setLastReadScopes([DEFAULT_SCOPE]);
     setExpiresInDays("90");
     setFormErrors({});
     setMintError(null);
@@ -155,32 +171,51 @@ function AgentTokensPage() {
 
   const handleTargetUserChange = (userId: string) => {
     setTargetUserId(userId);
-    setBuyerId("");
     setSelectedBuyerIds([]);
     setAllGrantedBuyers(false);
     setFormErrors((current) => ({ ...current, userId: undefined, buyerScope: undefined }));
     setMintError(null);
   };
 
+  const isImportScope = scopes.includes(IMPORT_SCOPE);
+
   const handleSelectedBuyerChange = (optionBuyerId: string, checked: boolean) => {
-    setSelectedBuyerIds((current) =>
-      checked
-        ? [...current, optionBuyerId]
-        : current.filter((currentBuyerId) => currentBuyerId !== optionBuyerId)
-    );
+    if (isImportScope) {
+      setSelectedBuyerIds(checked ? [optionBuyerId] : []);
+    } else {
+      setSelectedBuyerIds((current) =>
+        checked
+          ? [...current, optionBuyerId]
+          : current.filter((currentBuyerId) => currentBuyerId !== optionBuyerId)
+      );
+    }
     if (checked) {
-      setBuyerId("");
       setAllGrantedBuyers(false);
     }
     setFormErrors((current) => ({ ...current, buyerScope: undefined }));
   };
 
+  const handleScopeModeChange = (mode: "read" | "import") => {
+    if (mode === "import") {
+      setScopes([IMPORT_SCOPE]);
+      setAllGrantedBuyers(false);
+      setSelectedBuyerIds((current) => (current.length > 1 ? [current[0]] : current));
+    } else {
+      setScopes(lastReadScopes.length > 0 ? lastReadScopes : [DEFAULT_SCOPE]);
+    }
+    setFormErrors((current) => ({ ...current, scopes: undefined, buyerScope: undefined }));
+  };
+
   const handleScopeChange = (scope: AgentTokenScope, checked: boolean) => {
-    setScopes((current) =>
-      !checked ? current.filter((currentScope) => currentScope !== scope)
-        : scope === "agent:evidence:import" ? [scope]
-        : [...current.filter((s) => s !== "agent:evidence:import"), scope]
-    );
+    const next = !checked
+      ? scopes.filter((currentScope) => currentScope !== scope)
+      : scope === IMPORT_SCOPE
+        ? [scope]
+        : [...scopes.filter((s) => s !== IMPORT_SCOPE), scope];
+    setScopes(next);
+    if (!next.includes(IMPORT_SCOPE) && next.length > 0) {
+      setLastReadScopes(next);
+    }
     setFormErrors((current) => ({ ...current, scopes: undefined }));
   };
 
@@ -198,12 +233,14 @@ function AgentTokensPage() {
     setMintError(null);
 
     const parsedExpiry = Number(expiresInDays);
+    const singleBuyerId = !allGrantedBuyers && selectedBuyerIds.length === 1 ? selectedBuyerIds[0] : "";
+    const multiBuyerIds = !allGrantedBuyers && selectedBuyerIds.length > 1 ? selectedBuyerIds : [];
     const errors = validateAgentTokenMint({
       name,
       userId: targetUserId,
       targetUserRole: selectedUser?.role ?? null,
-      buyerId,
-      buyerIds: selectedBuyerIds,
+      buyerId: singleBuyerId,
+      buyerIds: multiBuyerIds,
       allGrantedBuyers,
       grantedBuyerIds: availableBuyerIds,
       scopes,
@@ -220,9 +257,9 @@ function AgentTokensPage() {
         user_id: targetUserId,
         ...(allGrantedBuyers
           ? { all_granted_buyers: true }
-          : selectedBuyerIds.length > 0
-            ? { buyer_ids: selectedBuyerIds }
-            : { buyer_id: buyerId }),
+          : multiBuyerIds.length > 0
+            ? { buyer_ids: multiBuyerIds }
+            : { buyer_id: singleBuyerId }),
         scopes,
         expires_in_days: parsedExpiry,
       });
@@ -328,15 +365,15 @@ function AgentTokensPage() {
             </p>
           </div>
         ) : (
-          <div className="@container">
+          <div className="@container overflow-x-auto">
             <table className="block w-full text-left text-xs text-gray-600 [overflow-wrap:anywhere] @4xl:table @4xl:table-fixed">
               <thead className="hidden bg-gray-50 text-gray-500 @4xl:table-header-group">
                 <tr>
-                  <th className="w-[26%] px-3 py-2 font-medium">Token / identity</th>
-                  <th className="w-[17%] px-3 py-2 font-medium">Buyer scope</th>
-                  <th className="w-[22%] px-3 py-2 font-medium">Permissions</th>
+                  <th className="w-[24%] px-3 py-2 font-medium">Token / identity</th>
+                  <th className="w-[16%] px-3 py-2 font-medium">Buyer scope</th>
+                  <th className="w-[20%] px-3 py-2 font-medium">Permissions</th>
                   <th className="px-3 py-2 font-medium">Activity</th>
-                  <th className="w-24 px-3 py-2 text-right font-medium">Status</th>
+                  <th className="w-36 px-3 py-2 text-right font-medium">Status</th>
                 </tr>
               </thead>
               <tbody className="block divide-y divide-gray-200 @4xl:table-row-group">
@@ -397,18 +434,33 @@ function AgentTokensPage() {
                         )}>
                           {status}
                         </span>
-                        <button
-                          type="button"
-                          disabled={status === "revoked"}
-                          onClick={() => {
-                            revokeMutation.reset();
-                            setRevokeTarget(token);
-                          }}
-                          aria-label={`Revoke ${token.name}`}
-                          className="ml-auto mt-1 block py-1 font-medium text-red-600 hover:text-red-800 disabled:cursor-not-allowed disabled:text-gray-400"
-                        >
-                          Revoke
-                        </button>
+                        <div className="mt-1.5 flex items-center justify-end gap-3">
+                          {status !== "revoked" && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                revokeMutation.reset();
+                                setRevokeTarget(token);
+                              }}
+                              aria-label={`Revoke ${token.name}`}
+                              className="py-1 font-medium text-amber-700 hover:text-amber-900"
+                            >
+                              Revoke
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              deleteMutation.reset();
+                              setDeleteTarget(token);
+                            }}
+                            aria-label={`Delete ${token.name}`}
+                            className="inline-flex items-center gap-1 py-1 font-medium text-red-600 hover:text-red-800"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -528,7 +580,7 @@ function AgentTokensPage() {
                   <label
                     className={cn(
                       "flex items-start gap-3 rounded-lg border p-3",
-                      selectedUser?.role === "sudo"
+                      selectedUser?.role === "sudo" || isImportScope
                         ? "border-gray-200 bg-gray-50 text-gray-400"
                         : "border-gray-300 cursor-pointer hover:bg-gray-50"
                     )}
@@ -536,11 +588,15 @@ function AgentTokensPage() {
                     <input
                       type="checkbox"
                       checked={allGrantedBuyers}
-                      disabled={!selectedUser || selectedUser.role === "sudo" || availableBuyerIds.length === 0}
+                      disabled={
+                        !selectedUser ||
+                        selectedUser.role === "sudo" ||
+                        isImportScope ||
+                        availableBuyerIds.length === 0
+                      }
                       onChange={(event) => {
                         setAllGrantedBuyers(event.target.checked);
                         if (event.target.checked) {
-                          setBuyerId("");
                           setSelectedBuyerIds([]);
                         }
                         setFormErrors((current) => ({ ...current, buyerScope: undefined }));
@@ -550,42 +606,17 @@ function AgentTokensPage() {
                     <span>
                       <span className="block text-sm font-medium">All granted buyers</span>
                       <span className="block text-xs mt-0.5">
-                        The user&apos;s current seat grants bound every request. Not available to sudo users.
+                        {isImportScope
+                          ? "Not available for CSV import tokens. Pick one buyer below."
+                          : "The user's current seat grants bound every request. Not available to sudo users."}
                       </span>
                     </span>
                   </label>
 
                   <div className="relative my-3 text-center text-xs text-gray-400 before:absolute before:left-0 before:right-0 before:top-1/2 before:border-t before:border-gray-200">
-                    <span className="relative bg-white px-2">or choose one buyer</span>
-                  </div>
-
-                  <select
-                    value={buyerId}
-                    onChange={(event) => {
-                      setBuyerId(event.target.value);
-                      if (event.target.value) {
-                        setAllGrantedBuyers(false);
-                        setSelectedBuyerIds([]);
-                      }
-                      setFormErrors((current) => ({ ...current, buyerScope: undefined }));
-                    }}
-                    disabled={!selectedUser || allGrantedBuyers || seatsLoading || seatPermissionsLoading}
-                    aria-label="Single buyer scope"
-                    aria-invalid={Boolean(formErrors.buyerScope)}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:bg-gray-100"
-                  >
-                    <option value="">
-                      {seatsLoading || seatPermissionsLoading ? "Loading buyer grants..." : "Select a buyer"}
-                    </option>
-                    {availableBuyerIds.map((optionBuyerId) => (
-                      <option key={optionBuyerId} value={optionBuyerId}>
-                        {getBuyerLabel(optionBuyerId)}
-                      </option>
-                    ))}
-                  </select>
-
-                  <div className="relative my-3 text-center text-xs text-gray-400 before:absolute before:left-0 before:right-0 before:top-1/2 before:border-t before:border-gray-200">
-                    <span className="relative bg-white px-2">{t.admin.agentTokenSelectedBuyersDivider}</span>
+                    <span className="relative bg-white px-2">
+                      {isImportScope ? "or choose one buyer" : "or choose specific buyers"}
+                    </span>
                   </div>
 
                   <div
@@ -598,10 +629,14 @@ function AgentTokensPage() {
                         {t.admin.agentTokenSelectedBuyers}
                       </span>
                       <span className="text-xs text-gray-500">
-                        {t.admin.agentTokenSelectedBuyersCount.replace(
-                          "{count}",
-                          String(selectedBuyerIds.length)
-                        )}
+                        {isImportScope
+                          ? selectedBuyerIds.length === 1
+                            ? "1 selected"
+                            : "Select 1 buyer"
+                          : t.admin.agentTokenSelectedBuyersCount.replace(
+                              "{count}",
+                              String(selectedBuyerIds.length)
+                            )}
                       </span>
                     </div>
                     <div className="max-h-44 overflow-y-auto px-3 py-2 space-y-1">
@@ -613,16 +648,21 @@ function AgentTokensPage() {
                         availableBuyerIds.map((optionBuyerId) => (
                           <label key={optionBuyerId} className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
                             <input
-                              type="checkbox"
+                              type={isImportScope ? "radio" : "checkbox"}
+                              name={isImportScope ? "agent-token-import-buyer" : undefined}
                               checked={selectedBuyerIds.includes(optionBuyerId)}
                               disabled={
+                                !isImportScope &&
                                 !selectedBuyerIds.includes(optionBuyerId) &&
                                 selectedBuyerIds.length >= MAX_AGENT_TOKEN_BUYER_IDS
                               }
                               onChange={(event) =>
                                 handleSelectedBuyerChange(optionBuyerId, event.target.checked)
                               }
-                              className="h-4 w-4 rounded-sm border-gray-300 text-primary-600 focus:ring-primary-500"
+                              className={cn(
+                                "h-4 w-4 border-gray-300 text-primary-600 focus:ring-primary-500",
+                                !isImportScope && "rounded-sm"
+                              )}
                             />
                             <span>{getBuyerLabel(optionBuyerId)}</span>
                           </label>
@@ -630,10 +670,12 @@ function AgentTokensPage() {
                       )}
                     </div>
                     <p className="border-t border-gray-200 px-3 py-2 text-xs text-gray-500">
-                      {t.admin.agentTokenSelectedBuyersHint.replace(
-                        "{max}",
-                        String(MAX_AGENT_TOKEN_BUYER_IDS)
-                      )}
+                      {isImportScope
+                        ? "CSV import requires exactly one buyer administered by this user."
+                        : t.admin.agentTokenSelectedBuyersHint.replace(
+                            "{max}",
+                            String(MAX_AGENT_TOKEN_BUYER_IDS)
+                          )}
                     </p>
                   </div>
                   {seatsFailed || seatPermissionsFailed ? (
@@ -648,8 +690,8 @@ function AgentTokensPage() {
                     <p className={cn("mt-1 text-xs", formErrors.buyerScope ? "text-red-600" : "text-gray-500")}>
                       {formErrors.buyerScope || (
                         selectedUser?.role === "sudo"
-                          ? "Sudo users need one buyer or a list of selected buyers."
-                          : "Single-buyer options come from this user's seat grants."
+                          ? "Select one or more buyers for this sudo user."
+                          : "Buyer options come from this user's seat grants."
                       )}
                     </p>
                   )}
@@ -657,27 +699,111 @@ function AgentTokensPage() {
 
                 <fieldset>
                   <legend className="block text-sm font-medium text-gray-700 mb-2">Scopes</legend>
-                  <p className="mb-3 text-sm text-gray-600" role="status">
-                    {scopes.includes("agent:evidence:import")
-                      ? "Import only. This token cannot connect to MCP. Selecting a read permission will clear import access."
-                      : "For MCP, select read permissions. Selecting CSV import clears all read permissions and requires a separate token."}
+                  <p className="mb-3 text-xs text-gray-500" role="status">
+                    {isImportScope
+                      ? "Upload-only token. Cannot connect to MCP or include read permissions."
+                      : "Choose MCP read permissions, or switch to a separate CSV import token below."}
                   </p>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {AGENT_TOKEN_SCOPES.map((scope) => (
-                      <label key={scope} className="flex items-start gap-3 rounded-lg border border-gray-200 p-3 hover:bg-gray-50 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={scopes.includes(scope)}
-                          onChange={(event) => handleScopeChange(scope, event.target.checked)}
-                          className="mt-0.5 h-4 w-4 rounded-sm border-gray-300 text-primary-600 focus:ring-primary-500"
-                        />
-                        <span className="min-w-0">
-                          <span className="block text-xs font-mono text-gray-900 break-all">{scope}</span>
-                          <span className="block text-xs text-gray-500 mt-1">{SCOPE_LABELS[scope]}</span>
+
+                  <div
+                    className={cn(
+                      "rounded-lg border p-3.5 transition-colors",
+                      !isImportScope
+                        ? "border-primary-300 bg-white ring-1 ring-primary-200/60"
+                        : "border-gray-200 bg-gray-50/70"
+                    )}
+                  >
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="agent-token-scope-mode"
+                        checked={!isImportScope}
+                        onChange={() => handleScopeModeChange("read")}
+                        className="mt-0.5 h-4 w-4 border-gray-300 text-primary-600 focus:ring-primary-500"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-medium text-gray-900">
+                            MCP read permissions
+                          </span>
+                          <span className="text-xs text-gray-500">
+                            {isImportScope ? "Cleared" : `${scopes.length} selected`}
+                          </span>
                         </span>
-                      </label>
-                    ))}
+                        <span className="block text-xs text-gray-500 mt-0.5">
+                          Select one or more read scopes for MCP clients.
+                        </span>
+                      </span>
+                    </label>
+
+                    <div
+                      className={cn(
+                        "mt-3 grid gap-2 sm:grid-cols-2 transition-opacity",
+                        isImportScope && "opacity-55"
+                      )}
+                    >
+                      {READ_SCOPES.map((scope) => (
+                        <label
+                          key={scope}
+                          className={cn(
+                            "flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition-colors",
+                            scopes.includes(scope)
+                              ? "border-primary-200 bg-primary-50/30"
+                              : "border-gray-200 bg-white hover:bg-gray-50"
+                          )}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={scopes.includes(scope)}
+                            onChange={(event) => handleScopeChange(scope, event.target.checked)}
+                            className="mt-0.5 h-4 w-4 rounded-sm border-gray-300 text-primary-600 focus:ring-primary-500"
+                          />
+                          <span className="min-w-0">
+                            <span className="block text-xs font-mono text-gray-900 break-all">{scope}</span>
+                            <span className="block text-xs text-gray-500 mt-1">{SCOPE_LABELS[scope]}</span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
                   </div>
+
+                  <div className="relative my-3 text-center text-xs text-gray-400 before:absolute before:left-0 before:right-0 before:top-1/2 before:border-t before:border-gray-200">
+                    <span className="relative bg-white px-2">or separate upload-only token</span>
+                  </div>
+
+                  <label
+                    className={cn(
+                      "flex items-start gap-3 rounded-lg border p-3.5 cursor-pointer transition-colors",
+                      isImportScope
+                        ? "border-amber-400 bg-amber-50/50 ring-1 ring-amber-300/60"
+                        : "border-gray-200 bg-white hover:bg-gray-50"
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="agent-token-scope-mode"
+                      checked={isImportScope}
+                      onChange={() => handleScopeModeChange("import")}
+                      className="mt-0.5 h-4 w-4 border-gray-300 text-amber-600 focus:ring-amber-500"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-mono font-medium text-gray-900 break-all">
+                          {IMPORT_SCOPE}
+                        </span>
+                        <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                          Exclusive · Not for MCP
+                        </span>
+                      </span>
+                      <span className="block text-xs text-gray-600 mt-1">
+                        {SCOPE_LABELS[IMPORT_SCOPE]}
+                      </span>
+                      <span className="block text-xs text-gray-500 mt-1">
+                        Selecting this clears all MCP read permissions above.
+                      </span>
+                    </span>
+                  </label>
+
                   {formErrors.scopes && <p className="mt-1 text-xs text-red-600">{formErrors.scopes}</p>}
                 </fieldset>
 
@@ -859,6 +985,63 @@ function AgentTokensPage() {
                 className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50"
               >
                 {revokeMutation.isPending ? "Revoking..." : "Revoke token"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-token-title"
+            className="bg-white rounded-xl shadow-xl max-w-md w-full p-6"
+          >
+            <div className="flex items-start gap-3">
+              <div className="rounded-full bg-red-100 p-2">
+                <Trash2 className="h-6 w-6 text-red-600" />
+              </div>
+              <div>
+                <h2 id="delete-token-title" className="text-lg font-semibold text-gray-900">
+                  Delete agent token?
+                </h2>
+                <p className="mt-2 text-sm text-gray-600">
+                  Permanently delete <span className="font-medium text-gray-900">{deleteTarget.name}</span>?
+                  If it is still active, it will stop working immediately and be removed from this list.
+                  This action cannot be undone.
+                </p>
+              </div>
+            </div>
+
+            {deleteMutation.isError && (
+              <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
+                {deleteMutation.error instanceof Error
+                  ? deleteMutation.error.message
+                  : "Failed to delete agent token."}
+              </div>
+            )}
+
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                disabled={deleteMutation.isPending}
+                onClick={() => {
+                  deleteMutation.reset();
+                  setDeleteTarget(null);
+                }}
+                className="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleteMutation.isPending}
+                onClick={() => deleteMutation.mutate(deleteTarget.id)}
+                className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50"
+              >
+                {deleteMutation.isPending ? "Deleting..." : "Delete token"}
               </button>
             </div>
           </div>

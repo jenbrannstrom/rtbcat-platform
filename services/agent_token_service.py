@@ -307,6 +307,9 @@ class AgentTokenService:
     async def revoke_token(self, *, token_id: str, revoked_by: str | None) -> bool:
         return await self._repo.revoke_token(token_id=token_id, revoked_by=revoked_by)
 
+    async def delete_token(self, *, token_id: str) -> bool:
+        return await self._repo.delete_token(token_id=token_id)
+
     async def cleanup_expired_tokens(self) -> int:
         """Revoke expired-but-not-revoked agent tokens; returns the count revoked.
 

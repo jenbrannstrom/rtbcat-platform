@@ -58,6 +58,11 @@ export interface RevokeAgentTokenResponse {
   token_id: string;
 }
 
+export interface DeleteAgentTokenResponse {
+  status: "deleted";
+  token_id: string;
+}
+
 export async function getAgentTokens(): Promise<AgentTokenListResponse> {
   return fetchApi<AgentTokenListResponse>("/agent/v1/tokens");
 }
@@ -74,6 +79,13 @@ export async function createAgentToken(
 export async function revokeAgentToken(tokenId: string): Promise<RevokeAgentTokenResponse> {
   return fetchApi<RevokeAgentTokenResponse>(
     `/agent/v1/tokens/${encodeURIComponent(tokenId)}`,
+    { method: "DELETE" }
+  );
+}
+
+export async function deleteAgentToken(tokenId: string): Promise<DeleteAgentTokenResponse> {
+  return fetchApi<DeleteAgentTokenResponse>(
+    `/agent/v1/tokens/${encodeURIComponent(tokenId)}?permanent=true`,
     { method: "DELETE" }
   );
 }
