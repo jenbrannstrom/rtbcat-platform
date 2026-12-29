@@ -186,10 +186,15 @@ async def test_tool_descriptions_publish_all_limits() -> None:
     from services.agent_optimization import OPERATIONS
     added = {"rtbcat_" + operation for operation in OPERATIONS}
     assert added <= {tool.name for tool in tools}
-    assert len(tools) == 9 + len(added)
+    assert "rtbcat_get_guide" in {tool.name for tool in tools}
+    assert len(tools) == 10 + len(added)
     for tool in tools:
         description = " ".join((tool.description or "").lower().split())
         assert tool.input_schema["additionalProperties"] is False
+        if tool.name == "rtbcat_get_guide":
+            assert "read only" in description
+            assert "local and cloud ai" in description
+            continue
         if tool.name in added:
             assert "read only" in description
             assert "90 days" in description or "45 completed days" in description
