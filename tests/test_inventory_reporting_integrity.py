@@ -445,6 +445,13 @@ def test_distinct_app_ids_with_same_name_do_not_collide():
     row_b.update({"app_id": "com.solitaire.two", "app_name": "Solitaire"})
     assert _traffic_row_hash(row_a, base_keys) != _traffic_row_hash(row_b, base_keys)
 
+    # Same app_id with '(unknown)' vs real app_name (e.g. SAMSUNG TV PLUS) must not collide
+    ctv_unk = {k: "x" for k in base_keys}
+    ctv_unk.update({"app_id": "G15147002586", "app_name": "(unknown)"})
+    ctv_named = {k: "x" for k in base_keys}
+    ctv_named.update({"app_id": "G15147002586", "app_name": "SAMSUNG TV PLUS"})
+    assert _traffic_row_hash(ctv_unk, base_keys) != _traffic_row_hash(ctv_named, base_keys)
+
 
 def test_environment_derivation_and_fail_closed_web_lane():
     assert derive_inventory_type({"environment": "App", "publisher_domain": "example.com"}) == "app"

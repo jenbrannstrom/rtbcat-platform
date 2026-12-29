@@ -179,7 +179,7 @@ def _traffic_row_hash(row_data: Dict, keys: List[str]) -> str:
     # whenever platform, app_id, publisher_domain, creative_format, environment,
     # or non-default source_report distinguish source rows.
     extra_keys = list(keys)
-    for field_name in ("platform", "app_id", "publisher_domain", "creative_format", "environment"):
+    for field_name in ("platform", "app_id", "app_name", "publisher_domain", "creative_format", "environment"):
         val = str(row_data.get(field_name) or "").strip()
         if val and val.lower() != "unknown" and field_name not in extra_keys:
             extra_keys.append(field_name)
