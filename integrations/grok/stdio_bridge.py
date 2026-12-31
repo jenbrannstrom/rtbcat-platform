@@ -35,6 +35,7 @@ ALLOWED_TOOLS = frozenset({
     "rtbcat_find_wasted_qps",
     "rtbcat_generate_optimization_plan",
     "rtbcat_get_campaign_goals",
+    "rtbcat_get_conversion_aggregates",
     "rtbcat_get_conversion_tracking_status",
     "rtbcat_get_data_coverage",
     "rtbcat_get_inventory_daily",
