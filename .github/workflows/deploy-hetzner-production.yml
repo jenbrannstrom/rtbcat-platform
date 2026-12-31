@@ -67,8 +67,7 @@ jobs:
           test -s release-bundle/hetzner-compose.yml
           grep -E '^(RELEASE_GIT_SHA|RELEASE_VERSION)=' release-bundle/hetzner-release.env
 
-      - name: Connect to Tailscale via auth key
-        if: ${{ secrets.TS_AUTHKEY != '' }}
+      - name: Connect to Tailscale
         uses: tailscale/github-action@v3
         with:
           authkey: ${{ secrets.TS_AUTHKEY }}
