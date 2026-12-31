@@ -1,0 +1,140 @@
+name: Deploy Hetzner Production Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: "Run ID of a successful 'Manual Build Hetzner Images to GHCR' run"
+        required: true
+        type: string
+      mcp_enabled:
+        description: "Enable MCP server container"
+        required: true
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
+      confirm:
+        description: "Type DEPLOY_PRODUCTION_LIVE to activate this release on production."
+        required: true
+        default: ""
+        type: string
+
+concurrency:
+  group: hetzner-production-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  deploy:
+    if: ${{ github.event.inputs.confirm == 'DEPLOY_PRODUCTION_LIVE' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Validate inputs
+        env:
+          BUILD_RUN_ID: ${{ github.event.inputs.build_run_id }}
+          MCP_ENABLED: ${{ github.event.inputs.mcp_enabled }}
+        run: |
+          if ! [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "build_run_id must be numeric." >&2
+            exit 1
+          fi
+          if [[ "$MCP_ENABLED" != "true" && "$MCP_ENABLED" != "false" ]]; then
+            echo "mcp_enabled must be true or false." >&2
+            exit 1
+          fi
+
+      - name: Download digest-pinned release manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ github.event.inputs.build_run_id }}
+        run: |
+          set -euo pipefail
+          rm -rf release-bundle
+          mkdir -p release-bundle
+          gh run download "$BUILD_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern 'hetzner-release-*' \
+            --dir release-bundle
+          mv release-bundle/hetzner-release-*/* release-bundle/
+          rmdir release-bundle/hetzner-release-*
+          test -s release-bundle/hetzner-release.env
+          test -s release-bundle/hetzner-compose.yml
+          grep -E '^(RELEASE_GIT_SHA|RELEASE_VERSION)=' release-bundle/hetzner-release.env
+
+      - name: Connect to Tailscale via auth key
+        if: ${{ secrets.TS_AUTHKEY != '' }}
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+
+      - name: Connect to Tailscale via OAuth (alternative)
+        if: ${{ secrets.TS_AUTHKEY == '' && secrets.TS_OAUTH_CLIENT_ID != '' && secrets.TS_OAUTH_SECRET != '' }}
+        uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - name: Deploy digest-pinned release over SSH
+        env:
+          HETZNER_SSH_HOST: ${{ secrets.HETZNER_SSH_HOST }}
+          HETZNER_SSH_USER: ${{ secrets.HETZNER_SSH_USER }}
+          HETZNER_SSH_KEY: ${{ secrets.HETZNER_SSH_KEY }}
+          HETZNER_SSH_KNOWN_HOSTS: ${{ secrets.HETZNER_SSH_KNOWN_HOSTS }}
+          BUILD_RUN_ID: ${{ github.event.inputs.build_run_id }}
+          MCP_ENABLED: ${{ github.event.inputs.mcp_enabled }}
+        run: |
+          set -euo pipefail
+          for var in HETZNER_SSH_HOST HETZNER_SSH_USER HETZNER_SSH_KEY HETZNER_SSH_KNOWN_HOSTS; do
+            if [[ -z "${!var}" ]]; then
+              echo "Missing required repository secret: ${var}" >&2
+              exit 1
+            fi
+          done
+
+          install -d -m 0700 "$HOME/.ssh"
+          printf '%s\n' "$HETZNER_SSH_KEY" > "$HOME/.ssh/deploy_key"
+          chmod 0600 "$HOME/.ssh/deploy_key"
+          printf '%s\n' "$HETZNER_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 0644 "$HOME/.ssh/known_hosts"
+
+          SSH_OPTS=(
+            -i "$HOME/.ssh/deploy_key"
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts"
+            -o BatchMode=yes
+            -o ConnectTimeout=15
+          )
+          TARGET="${HETZNER_SSH_USER}@${HETZNER_SSH_HOST}"
+          REMOTE_DIR="/tmp/gh-release-${BUILD_RUN_ID}"
+
+          cleanup() {
+            ssh "${SSH_OPTS[@]}" "$TARGET" "rm -rf -- '${REMOTE_DIR}'" >/dev/null 2>&1 || true
+            rm -f "$HOME/.ssh/deploy_key"
+          }
+          trap cleanup EXIT
+
+          ssh "${SSH_OPTS[@]}" "$TARGET" "rm -rf -- '${REMOTE_DIR}' && mkdir -p '${REMOTE_DIR}' && chmod 0700 '${REMOTE_DIR}'"
+          scp "${SSH_OPTS[@]}" \
+            release-bundle/hetzner-release.env \
+            release-bundle/hetzner-compose.yml \
+            "${TARGET}:${REMOTE_DIR}/"
+
+          ssh "${SSH_OPTS[@]}" "$TARGET" \
+            "sudo -n /usr/local/sbin/rtbcat-deploy/deploy_app_release.sh \
+              --release-file '${REMOTE_DIR}/hetzner-release.env' \
+              --mode production \
+              --mcp-enabled '${MCP_ENABLED}' \
+              --confirm deploy-production-live"
+
+      - name: Verify public MCP health endpoint
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 15 https://mcp.rtb.cat/health
+          echo ""
