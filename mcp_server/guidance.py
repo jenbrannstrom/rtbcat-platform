@@ -104,6 +104,8 @@ CONVERSION_MODES_DOC = """\
 Keep all conversion data inside your own database, warehouse, or local CSV.
 1. Pull reconciled delivery and spend from RTBcat MCP (`rtbcat_get_daily_spend`
    or `rtbcat_get_inventory_daily` at `app`, `app_country`, `app_creative`, or `web`).
+   Use `min_spend_micros`, `property_ids` (up to 100 app IDs/domains), `country`,
+   and `limit` (up to 500) to pull relevant rows in 1-2 calls instead of paging.
 2. Join locally inside your own environment or local AI on canonical keys:
    `buyer_id`, `metric_date`, `billing_id`, `property_id` (app_id or domain),
    and optionally `country` or `creative_id`.
@@ -114,8 +116,9 @@ Connect your MMP or S2S postbacks so RTBcat MCP optimizes directly on QPS +
 spend + conversions:
 - Supported endpoints: AppsFlyer, Adjust, Branch, RedTrack, Voluum, Generic S2S,
   Pixel, and CSV upload (`/conversions/...` or `/api/agent/v1/evidence/...`).
-- Check ingestion & attribution health anytime with
-  `rtbcat_get_conversion_tracking_status`.
+- Read aggregate S2S/AppsFlyer conversions directly with
+  `rtbcat_get_conversion_aggregates` (works even without bidder click-log uploads)
+  and check ingestion health with `rtbcat_get_conversion_tracking_status`.
 """
 
 PLAYBOOKS_SUMMARY = """\
@@ -242,7 +245,7 @@ def register_guidance(server: MCPServer) -> None:
         return (
             f"Help the user join RTBcat delivery/spend for {target} with their PRIVATE local conversion data at grain `{selected_grain}`.\n"
             "1. Do NOT ask the user to upload conversions to RTBcat.\n"
-            f"2. Call `rtbcat_get_inventory_daily` (`grain=\"{selected_grain}\"`) for the requested window and confirm the exact join keys (`metric_date`, `billing_id`, `property_id`, plus grain-specific keys).\n"
+            f"2. Call `rtbcat_get_inventory_daily` (`grain=\"{selected_grain}\"`, using `property_ids` for the user's converting apps or `min_spend_micros` + `limit=250` to avoid slow paging) for the requested window and confirm the exact join keys (`metric_date`, `billing_id`, `property_id`, plus grain-specific keys).\n"
             "3. Compute CPA = total spend / total conversions (never average daily CPAs) and summarize the top 5 winners and top 5 high-spend/zero-conversion leaks in compact tables."
         )
 

@@ -298,10 +298,10 @@ async def publishers(req):
     return page(rows, req)
 
 
-def page(rows, req):
+def page(rows, req, page_size: int = PAGE):
     return {
-        "rows": [quality(r) for r in rows[:PAGE]],
-        "next_offset": req.offset + PAGE if len(rows) > PAGE else None,
+        "rows": [quality(r) for r in rows[:page_size]],
+        "next_offset": req.offset + page_size if len(rows) > page_size else None,
         "quality_definition": "100 × (1 − invalid / measured). Requires at least 100 measured impressions and 50% coverage. Buyer-reported measurement only. Null means insufficient evidence.",
         "limits": "Separate reports may overlap. Never add them. Spend is a demand signal, not proof of conversions or traffic authenticity.",
     }
@@ -311,6 +311,8 @@ async def inventory(req, discover=False):
     kind = req.grain
     if req.creative_id and kind not in ("app_creative", "placement"):
         raise HTTPException(422, "Use app_creative or placement to filter by creative.")
+    if req.country and kind not in ("app_country", "placement"):
+        raise HTTPException(422, "Use app_country or placement to filter by country.")
     params = (
         *(req.window if kind == "placement" else req.window * 2),
         req.billing_id,
@@ -420,13 +422,103 @@ async def inventory(req, discover=False):
         params += (req.buyer_id, *req.window)
     else:
         base += ", report AS (SELECT * FROM grouped)"
+    where_clauses: list[str] = []
+    filter_params: list[object] = []
+    if req.min_spend_micros is not None:
+        where_clauses.append("spend_micros >= %s")
+        filter_params.append(req.min_spend_micros)
+    if req.property_ids:
+        where_clauses.append("property_id = ANY(%s::text[])")
+        filter_params.append(req.property_ids)
+    if req.country:
+        where_clauses.append("lower(trim(country)) = lower(trim(%s))")
+        filter_params.append(req.country)
+    where_sql = f" WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+    page_size = req.limit
     rows = await query(
-        base + f" SELECT * FROM report ORDER BY {order} LIMIT 51 OFFSET %s",
+        base + f" SELECT * FROM report{where_sql} ORDER BY {order} LIMIT %s OFFSET %s",
         *params,
+        *filter_params,
+        page_size + 1,
         req.offset,
     )
     return {
-        **page(rows, req),
+        **page(rows, req, page_size=page_size),
         "grain": kind,
+        "limit": page_size,
         "source": "buyer_csv" if kind == "placement" else SOURCES[kind][0],
+    }
+
+
+async def conversion_aggregates(req):
+    """Return aggregate S2S/AppsFlyer/MMP conversion rows from conversion_aggregates_daily."""
+    clauses = ["buyer_id = %s", "agg_date BETWEEN %s AND %s"]
+    params: list[object] = [req.buyer_id, req.start_date, req.end_date]
+    if req.billing_id:
+        clauses.append("billing_id = %s")
+        params.append(req.billing_id)
+    if req.creative_id:
+        clauses.append("creative_id = %s")
+        params.append(req.creative_id)
+    if req.country:
+        clauses.append("lower(trim(country)) = lower(trim(%s))")
+        params.append(req.country)
+    if req.source_type:
+        clauses.append("lower(trim(source_type)) = lower(trim(%s))")
+        params.append(req.source_type)
+    if req.event_type:
+        clauses.append("lower(trim(event_type)) = lower(trim(%s))")
+        params.append(req.event_type)
+    if req.property_ids:
+        clauses.append("app_id = ANY(%s::text[])")
+        params.append(req.property_ids)
+    where_sql = " AND ".join(clauses)
+    page_size = req.limit
+    rows = await query(
+        f"""
+        SELECT
+            agg_date,
+            billing_id,
+            country,
+            publisher_id,
+            creative_id,
+            app_id,
+            source_type,
+            event_type,
+            event_count,
+            event_value_total,
+            impressions,
+            clicks,
+            spend_usd,
+            cost_per_event,
+            event_rate_pct
+        FROM conversion_aggregates_daily
+        WHERE {where_sql}
+        ORDER BY event_count DESC, spend_usd DESC, agg_date DESC, app_id, creative_id
+        LIMIT %s OFFSET %s
+        """,
+        *params,
+        page_size + 1,
+        req.offset,
+    )
+    page_rows = rows[:page_size]
+    total_events = sum(int(r.get("event_count") or 0) for r in page_rows)
+    total_value = round(
+        sum(float(r.get("event_value_total") or 0.0) for r in page_rows), 4
+    )
+    return {
+        "rows": page_rows,
+        "limit": page_size,
+        "next_offset": req.offset + page_size if len(rows) > page_size else None,
+        "page_totals": {
+            "row_count": len(page_rows),
+            "event_count": total_events,
+            "event_value_total": total_value,
+        },
+        "source": "conversion_aggregates_daily",
+        "attribution_note": (
+            "Aggregate postback/S2S conversion totals (AppsFlyer, Adjust, Branch, "
+            "generic S2S, CSV). Works without bidder click-log uploads; treat as "
+            "reported aggregate attribution separate from exact click-ID placement matches."
+        ),
     }

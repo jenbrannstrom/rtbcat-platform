@@ -32,9 +32,22 @@ class Review(BaseModel):
     proposal_id: str | None = Field(None, min_length=1, max_length=256)
     days_each_side: int = Field(7, ge=1, le=45)
     offset: int = Field(0, ge=0, le=1000000)
+    limit: int = Field(50, ge=1, le=500)
+    min_spend_micros: int | None = Field(None, ge=0)
+    property_ids: list[str] | None = Field(None, max_length=100)
+    country: str | None = Field(None, min_length=1, max_length=128)
+    source_type: str | None = Field(None, min_length=1, max_length=64)
+    event_type: str | None = Field(None, min_length=1, max_length=64)
 
     @model_validator(mode="after")
     def dates(self):
+        if self.property_ids is not None:
+            cleaned = [p.strip() for p in self.property_ids if p and p.strip()]
+            if not cleaned:
+                raise ValueError("property_ids must contain at least one non-empty ID")
+            if any(len(p) > 300 for p in cleaned):
+                raise ValueError("Each property_id must be at most 300 characters")
+            self.property_ids = list(dict.fromkeys(cleaned))
         if (self.start_date is None) != (self.end_date is None):
             raise ValueError("Pass both inclusive dates or neither")
         if self.end_date is None:

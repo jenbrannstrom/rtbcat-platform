@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import HTTPException
 
 from services import optimization_evidence as db
-from services.inventory_evidence import inventory, publishers
+from services.inventory_evidence import conversion_aggregates, inventory, publishers
 from services.agent_coverage import conversion_coverage, spend_coverage
 from services.optimization_models import Review, rank, simulate, size_case
 
@@ -51,6 +51,7 @@ OPERATIONS = (
         "get_inventory_daily",
         "discover_similar_inventory",
         "get_publisher_quality",
+        "get_conversion_aggregates",
     }
 )
 
@@ -344,6 +345,8 @@ async def review(operation: str, req: Review):
         }
     if operation == "get_publisher_quality":
         return {**result, **await publishers(req)}
+    if operation == "get_conversion_aggregates":
+        return {**result, **await conversion_aggregates(req)}
     if operation == "get_conversion_tracking_status":
         return {**result, "tracking": seat}
     spend = await spend_coverage(*req.window)

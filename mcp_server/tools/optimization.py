@@ -171,7 +171,7 @@ def register_optimization_tools(server, runtime: ToolRuntime):
 
     @tool(
         "get_inventory_daily",
-        "Daily app, app_creative, app_country, app_size, web domain or buyer-supplied placement rows. Use one grain at a time. Filter creative only on app_creative or placement. Pages of 50."
+        "Daily app, app_creative, app_country, app_size, web domain or buyer-supplied placement rows. Use one grain at a time. Filter creative only on app_creative or placement, country only on app_country or placement. Supports min_spend_micros, property_ids (up to 100), and limit (1-500, default 50) for fast private conversion joins."
         + DEFAULTS,
     )
     async def inventory_daily(
@@ -184,6 +184,10 @@ def register_optimization_tools(server, runtime: ToolRuntime):
         end_date: str | None = None,
         billing_id: str | None = None,
         creative_id: str | None = None,
+        country: str | None = None,
+        min_spend_micros: int | None = None,
+        property_ids: list[str] | None = None,
+        limit: int = 50,
         offset: int = 0,
     ):
         return await run(
@@ -195,6 +199,45 @@ def register_optimization_tools(server, runtime: ToolRuntime):
             grain=grain,
             billing_id=billing_id,
             creative_id=creative_id,
+            country=country,
+            min_spend_micros=min_spend_micros,
+            property_ids=property_ids,
+            limit=limit,
+            offset=offset,
+        )
+
+    @tool(
+        "get_conversion_aggregates",
+        "Aggregate S2S, AppsFlyer, Adjust, Branch, or CSV conversions by date, app_id, creative, billing_id, country, source_type, and event_type. Works without bidder click-log uploads. Supports limit (1-500, default 50)."
+        + DEFAULTS,
+    )
+    async def conversion_aggregates_tool(
+        context: Context,
+        buyer_id: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        billing_id: str | None = None,
+        creative_id: str | None = None,
+        country: str | None = None,
+        source_type: str | None = None,
+        event_type: str | None = None,
+        property_ids: list[str] | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ):
+        return await run(
+            "get_conversion_aggregates",
+            context,
+            buyer_id,
+            start_date,
+            end_date,
+            billing_id=billing_id,
+            creative_id=creative_id,
+            country=country,
+            source_type=source_type,
+            event_type=event_type,
+            property_ids=property_ids,
+            limit=limit,
             offset=offset,
         )
 
